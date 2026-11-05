@@ -22,7 +22,29 @@ class ProductCardVartical extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = ProductController.instance;
-    final salePercentage = controller.calculateSalePercentage(product.price, product.salePrice);
+
+    final isVariable = controller.isVariableProduct(product);
+
+    final variations = product.productVariations ?? [];
+
+    // Xác định biến thể có giá bán thực tế thấp nhất.
+    final cheapestVariation = variations.isEmpty
+        ? null
+        : variations.reduce((a, b) {
+            final priceA = a.salePrice > 0 && a.salePrice < a.price ? a.salePrice : a.price;
+
+            final priceB = b.salePrice > 0 && b.salePrice < b.price ? b.salePrice : b.price;
+
+            return priceA <= priceB ? a : b;
+          });
+
+    final originalPrice = isVariable ? (cheapestVariation?.price ?? product.price) : product.price;
+
+    final effectiveSalePrice = isVariable ? (cheapestVariation?.salePrice ?? 0) : product.salePrice;
+
+    final salePercentage = controller.calculateSalePercentage(originalPrice, effectiveSalePrice);
+
+    final displayPrice = controller.getProductPrice(product);
     final fixedImageUrl = fixEmulatorImageUrl(product.thumbnail);
     final dark = THelperFunctions.isDarkMode(context);
 
@@ -74,7 +96,7 @@ class ProductCardVartical extends StatelessWidget {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
-                            color: Colors.yellowAccent.withOpacity(0.95),
+                            color: Colors.yellowAccent.withValues(alpha: 0.95),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
@@ -99,10 +121,10 @@ class ProductCardVartical extends StatelessWidget {
                       const SizedBox(height: 6),
                       BrandTitleWithVerifiedIcon(title: product.brand?.name ?? ''),
                       const SizedBox(height: 8),
-                      if (product.productType == ProductType.single.toString() &&
-                          product.salePrice > 0)
-                        ProductPriceText(price: product.price, isLarge: false, lineThrough: true),
-                      ProductPriceText(price: controller.getProductPrice(product), isLarge: true),
+                      if (salePercentage != null)
+                        ProductPriceText(price: originalPrice, isLarge: false, lineThrough: true),
+
+                      ProductPriceText(price: displayPrice, isLarge: true),
                     ],
                   ),
                 ),

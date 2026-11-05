@@ -16,16 +16,16 @@ class PrimaryHeaderContainer extends StatelessWidget {
         color: TColors.primary,
         child: Stack(
           children: [
-            Positioned(
-              top: -200,
-              right: -200,
-              child: CircularContainer(backgroundColor: Colors.white.withOpacity(0.1)),
-            ),
-            Positioned(
-              bottom: -230,
-              left: -230,
-              child: CircularContainer(backgroundColor: Colors.white.withOpacity(0.1)),
-            ),
+            // Positioned(
+            //   top: -200,
+            //   right: -200,
+            //   child: CircularContainer(backgroundColor: Colors.white.withOpacity(0.1)),
+            // ),
+            // Positioned(
+            //   bottom: -230,
+            //   left: -230,
+            //   child: CircularContainer(backgroundColor: Colors.white.withOpacity(0.1)),
+            // ),
             child,
           ],
         ),

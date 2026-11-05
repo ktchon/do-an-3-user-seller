@@ -1,7 +1,5 @@
-import 'package:get/get_core/src/get_main.dart';
-import 'package:get/get_instance/src/extension_instance.dart';
-import 'package:get/get_rx/src/rx_types/rx_types.dart';
-import 'package:get/get_state_manager/src/simple/get_controllers.dart';
+import 'package:get/get.dart';
+
 import 'package:shop_app/data/products/product_repository.dart';
 import 'package:shop_app/features/shop/models/product_model.dart';
 import 'package:shop_app/services/product_scoring_service.dart';
@@ -10,35 +8,33 @@ import 'package:shop_app/utils/constants/enums.dart';
 import 'package:shop_app/utils/popups/loaders.dart';
 
 class ProductController extends GetxController {
-  static ProductController get instance => Get.find();
+  static ProductController get instance => Get.find<ProductController>();
 
   final isLoading = false.obs;
-  final productRepository = Get.put(ProductRepository());
-  final _behaviorService = UserBehaviorService();
 
-  RxList<ProductModel> featuredProducts = <ProductModel>[].obs;
+  final ProductRepository productRepository = Get.find<ProductRepository>();
+
+  final UserBehaviorService _behaviorService = UserBehaviorService();
+
+  final RxList<ProductModel> products = <ProductModel>[].obs;
 
   @override
   void onInit() {
-    fetchFeaturedProducts();
     super.onInit();
+    fetchProducts();
   }
 
-  void fetchFeaturedProducts() async {
+  // ============================================================
+  // ALL SELLER PRODUCTS - HOME
+  // ============================================================
+
+  Future<void> fetchProducts() async {
     try {
       isLoading.value = true;
 
-      // Gọi song song để nhanh hơn
-      final results = await Future.wait([
-        productRepository.getFeaturedProducts(),
-        _behaviorService.getUserBehavior(),
-      ]);
+      final result = await productRepository.getAllProducts();
 
-      final products = results[0] as List<ProductModel>;
-      final behavior = results[1] as UserBehavior;
-
-      final ranked = ProductScoringService.rankAndShuffle(products, behavior);
-      featuredProducts.assignAll(ranked);
+      products.assignAll(result);
     } catch (e) {
       CLoaders.errorSnackBar(title: 'Có gì đó không ổn!', message: e.toString());
     } finally {
@@ -46,74 +42,135 @@ class ProductController extends GetxController {
     }
   }
 
-  Future<List<ProductModel>> getAllFeaturedProducts() async {
+  Future<List<ProductModel>> getAllProducts() async {
     try {
-      // Fetch Products
-      final products = await productRepository.getAllFeaturedProducts();
-      return products;
+      return await productRepository.getAllProducts();
     } catch (e) {
       CLoaders.errorSnackBar(title: 'Có gì đó không ổn!', message: e.toString());
+
       return [];
     }
   }
 
-  /// Lấy giá sản phẩm hoặc giá thấp nhất
+  // ============================================================
+  // CATEGORY PRODUCTS
+  // ============================================================
+
+  Future<List<ProductModel>> getCategoryProducts({
+    required String categoryId,
+    int limit = 4,
+  }) async {
+    try {
+      return await productRepository.getProductsForCategory(categoryId: categoryId, limit: limit);
+    } catch (e) {
+      CLoaders.errorSnackBar(title: 'Có gì đó không ổn!', message: e.toString());
+
+      return [];
+    }
+  }
+
+  // ============================================================
+  // PRODUCT TYPE
+  // ============================================================
+
+  bool isVariableProduct(ProductModel product) {
+    final type = product.productType.trim().toLowerCase().replaceFirst('producttype.', '');
+
+    return type == 'variable';
+  }
+
+  bool isSingleProduct(ProductModel product) {
+    final type = product.productType.trim().toLowerCase().replaceFirst('producttype.', '');
+
+    return type == 'single';
+  }
+
+  // ============================================================
+  // PRODUCT PRICE
+  // ============================================================
+
   num getProductPrice(ProductModel product) {
-    if (product.productType == ProductType.single.toString()) {
-      return product.salePrice > 0 ? product.salePrice : product.price;
+    if (isSingleProduct(product)) {
+      return product.salePrice > 0 && product.salePrice < product.price
+          ? product.salePrice
+          : product.price;
     }
 
-    double smallestPrice = double.infinity;
-    double largestPrice = 0.0;
+    final variations = product.productVariations ?? [];
 
-    for (var variation in product.productVariations ?? []) {
-      double priceToConsider = variation.salePrice > 0 ? variation.salePrice : variation.price;
+    if (variations.isEmpty) {
+      return product.salePrice > 0 && product.salePrice < product.price
+          ? product.salePrice
+          : product.price;
+    }
 
-      if (priceToConsider < smallestPrice) {
-        smallestPrice = priceToConsider;
+    double? lowestPrice;
+
+    for (final variation in variations) {
+      final effectivePrice = variation.salePrice > 0 && variation.salePrice < variation.price
+          ? variation.salePrice
+          : variation.price;
+
+      if (lowestPrice == null || effectivePrice < lowestPrice) {
+        lowestPrice = effectivePrice;
       }
-
-      if (priceToConsider > largestPrice) {
-        largestPrice = priceToConsider;
-      }
     }
 
-    if (smallestPrice == largestPrice) {
-      return smallestPrice;
-    }
-
-    return smallestPrice;
+    return lowestPrice ?? product.price;
   }
 
-  /// Lấy giá cao nhất của product
+  // ============================================================
+  // HIGHEST PRODUCT PRICE
+  // ============================================================
+
   num getHighestPrice(ProductModel product) {
-    if (product.productType == ProductType.single.toString()) {
-      return product.salePrice > 0 ? product.salePrice : product.price;
+    if (isSingleProduct(product)) {
+      return product.salePrice > 0 && product.salePrice < product.price
+          ? product.salePrice
+          : product.price;
     }
 
-    double largestPrice = 0.0;
+    final variations = product.productVariations ?? [];
 
-    for (var variation in product.productVariations ?? []) {
-      double priceToConsider = variation.salePrice > 0 ? variation.salePrice : variation.price;
+    if (variations.isEmpty) {
+      return product.salePrice > 0 && product.salePrice < product.price
+          ? product.salePrice
+          : product.price;
+    }
 
-      if (priceToConsider > largestPrice) {
-        largestPrice = priceToConsider;
+    double highestPrice = 0;
+
+    for (final variation in variations) {
+      final effectivePrice = variation.salePrice > 0 && variation.salePrice < variation.price
+          ? variation.salePrice
+          : variation.price;
+
+      if (effectivePrice > highestPrice) {
+        highestPrice = effectivePrice;
       }
     }
 
-    return largestPrice;
+    return highestPrice;
   }
 
-  /// Tính phần trăm giảm giá
-  String? calculateSalePercentage(double originalPrice, double? salePrice) {
-    if (salePrice == null || salePrice <= 0.0) return null;
-    if (originalPrice <= 0) return null;
+  // ============================================================
+  // SALE PERCENTAGE
+  // ============================================================
 
-    double percentage = ((originalPrice - salePrice) / originalPrice) * 100;
+  String? calculateSalePercentage(double originalPrice, double? salePrice) {
+    if (originalPrice <= 0 || salePrice == null || salePrice <= 0 || salePrice >= originalPrice) {
+      return null;
+    }
+
+    final percentage = ((originalPrice - salePrice) / originalPrice) * 100;
+
     return percentage.toStringAsFixed(0);
   }
 
-  /// -- Kiểm tra trạng thái tồn kho sản phẩm
+  // ============================================================
+  // STOCK STATUS
+  // ============================================================
+
   String getProductStockStatus(int stock) {
     return stock > 0 ? 'Còn hàng' : 'Hết hàng';
   }

@@ -11,7 +11,9 @@ import 'package:shop_app/common/widgets/products/favourite_icon/favourite_icon.d
 import 'package:shop_app/common/widgets/text/section_heading.dart';
 import 'package:shop_app/features/shop/controllers/products/cart_conntroller.dart';
 import 'package:shop_app/features/shop/controllers/products/image_controller.dart';
+import 'package:shop_app/features/shop/controllers/products/product_controller.dart';
 import 'package:shop_app/features/shop/controllers/products/recommendation_controller.dart';
+import 'package:shop_app/features/shop/controllers/products/variation_controller.dart';
 import 'package:shop_app/features/shop/controllers/reviews/review_controller.dart';
 import 'package:shop_app/features/shop/models/cart_item_model.dart';
 import 'package:shop_app/features/shop/models/product_model.dart';
@@ -27,7 +29,6 @@ import 'package:shop_app/features/shop/screens/product-details/widgets/similar_p
 import 'package:shop_app/features/shop/screens/product_reviews/product_reviews_rating.dart';
 import 'package:shop_app/features/shop/screens/product_reviews/widgets/user_review_card.dart';
 import 'package:shop_app/utils/constants/colors.dart';
-import 'package:shop_app/utils/constants/enums.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 
 class ProductDetail extends StatelessWidget {
@@ -35,11 +36,43 @@ class ProductDetail extends StatelessWidget {
   final ProductModel product;
   @override
   Widget build(BuildContext context) {
-    // Dùng product.id làm tag để mỗi sản phẩm có controller riêng
-    final imagesController = Get.put(ImagesController(), tag: product.id, permanent: false);
+    Get.put(ImagesController(), tag: product.id, permanent: false);
+
     final controller = CartController.instance;
+
+    final variationController = Get.put(VariationController(), tag: product.id, permanent: false);
+
+    variationController.initializeForProduct(product);
     final reviewController = ReviewController.instance;
     reviewController.fetchReviews(product.id);
+
+    // Không cho thêm/mua sản phẩm phân loại khi chưa chọn đúng một biến thể
+    // thuộc chính sản phẩm đang xem.
+    bool validatePurchase() {
+      if (!ProductController.instance.isVariableProduct(product)) {
+        if (product.stock > 0) return true;
+        Get.snackbar('Hết hàng', 'Sản phẩm hiện đã hết hàng.');
+        return false;
+      }
+
+      final selected = variationController.selectedVariation.value;
+      final matchedVariation = (product.productVariations ?? []).where(
+        (variation) => variation.id.isNotEmpty && variation.id == selected.id,
+      );
+
+      if (selected.id.isEmpty || matchedVariation.isEmpty) {
+        Get.snackbar('Chưa chọn phân loại', 'Vui lòng chọn đầy đủ phân loại sản phẩm.');
+        return false;
+      }
+
+      if (selected.stock <= 0) {
+        Get.snackbar('Hết hàng', 'Phân loại bạn chọn hiện đã hết hàng.');
+        return false;
+      }
+
+      return true;
+    }
+
     // Khởi tạo RecommendationController và load dữ liệu
     final recommendationController = Get.put(
       RecommendationController(),
@@ -49,7 +82,6 @@ class ProductDetail extends StatelessWidget {
 
     // Gọi load ngay khi build
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      imagesController.reset();
       recommendationController.loadRecommendationsForProduct(product);
     });
     return Scaffold(
@@ -100,7 +132,29 @@ class ProductDetail extends StatelessWidget {
                       radius: 6,
                       width: 28,
                       height: 28,
-                      onPressed: () => controller.productQuantityInCart.value += 1,
+                      onPressed: () {
+                        if (ProductController.instance.isVariableProduct(product)) {
+                          final selected = variationController.selectedVariation.value;
+                          final isProductVariation = (product.productVariations ?? []).any(
+                            (variation) => variation.id.isNotEmpty && variation.id == selected.id,
+                          );
+                          if (!isProductVariation || selected.stock <= 0) return;
+                          if (controller.productQuantityInCart.value >= selected.stock) {
+                            Get.snackbar(
+                              'Vượt quá tồn kho',
+                              'Số lượng không thể vượt quá tồn kho của phân loại.',
+                            );
+                            return;
+                          }
+                        } else if (controller.productQuantityInCart.value >= product.stock) {
+                          Get.snackbar(
+                            'Vượt quá tồn kho',
+                            'Số lượng không thể vượt quá tồn kho sản phẩm.',
+                          );
+                          return;
+                        }
+                        controller.productQuantityInCart.value += 1;
+                      },
                       backgroundColor: TColors.grey,
                       padding: EdgeInsets.all(0),
                       child: Icon(Icons.add),
@@ -119,7 +173,17 @@ class ProductDetail extends StatelessWidget {
                     child: SizedBox(
                       width: 30,
                       child: IconButton(
-                        onPressed: () => controller.addToCart(product),
+                        onPressed: () {
+                          if (validatePurchase()) {
+                            controller.addToCart(
+                              product,
+                              selectedVariation:
+                                  ProductController.instance.isVariableProduct(product)
+                                  ? variationController.selectedVariation.value
+                                  : null,
+                            );
+                          }
+                        },
                         icon: Icon(Icons.add_shopping_cart, size: 30, color: TColors.buttonPrimary),
                       ),
                     ),
@@ -131,7 +195,14 @@ class ProductDetail extends StatelessWidget {
                       onPressed: () {
                         final cartController = CartController.instance;
 
-                        cartController.buyNow(product);
+                        if (!validatePurchase()) return;
+
+                        cartController.buyNow(
+                          product,
+                          selectedVariation: ProductController.instance.isVariableProduct(product)
+                              ? variationController.selectedVariation.value
+                              : null,
+                        );
 
                         if (cartController.buyNowItems.isNotEmpty) {
                           Get.to(() => const CheckoutScreen());
@@ -169,9 +240,11 @@ class ProductDetail extends StatelessWidget {
                   // Giá, giảm giá, tên, trạng thái, thương hiệu
                   ProductMetaData(product: product),
                   // Các thuộc tính
-                  if (product.productType == ProductType.variable.toString())
+                  if (ProductController.instance.isVariableProduct(product))
                     ProductAttributes(product: product),
-                  if (product.productType == ProductType.variable.toString()) SizedBox(height: 20),
+
+                  if (ProductController.instance.isVariableProduct(product))
+                    const SizedBox(height: 20),
                   // Bình luận, mô tả chi tiết.
                   SizedBox(height: 10),
                   SectionHeading(

@@ -7,19 +7,103 @@ import 'package:shop_app/common/widgets/text/product_price_text.dart';
 import 'package:shop_app/common/widgets/text/product_title_text.dart';
 import 'package:shop_app/features/shop/controllers/products/product_controller.dart';
 import 'package:shop_app/features/shop/models/product_model.dart';
-import 'package:shop_app/utils/constants/enums.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 
 class ProductMetaData extends StatelessWidget {
   const ProductMetaData({super.key, required this.product});
+
   final ProductModel product;
+
+  String _normalizedProductType(String value) {
+    return value.trim().toLowerCase().replaceFirst('producttype.', '');
+  }
+
+  bool get _isSingleProduct => _normalizedProductType(product.productType) == 'single';
+
+  bool get _isVariableProduct => _normalizedProductType(product.productType) == 'variable';
+
+  double _effectivePrice(dynamic variation) {
+    final price = (variation.price as num?)?.toDouble() ?? 0;
+    final salePrice = (variation.salePrice as num?)?.toDouble() ?? 0;
+
+    if (salePrice > 0 && salePrice < price) {
+      return salePrice;
+    }
+
+    return price;
+  }
+
+  double _variationOriginalPrice(dynamic variation) {
+    final price = (variation.price as num?)?.toDouble() ?? 0;
+    final salePrice = (variation.salePrice as num?)?.toDouble() ?? 0;
+
+    return salePrice > 0 && salePrice < price ? price : _effectivePrice(variation);
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = ProductController.instance;
-    final salePercentage = controller.calculateSalePercentage(product.price, product.salePrice);
+    final variations = product.productVariations ?? [];
+
+    final displayStock = _isVariableProduct && variations.isNotEmpty
+        ? variations.fold<int>(0, (total, variation) => total + variation.stock)
+        : product.stock;
+
+    // Giá hiển thị và phần trăm giảm giá của sản phẩm đơn.
+    final singleSaleIsValid = product.salePrice > 0 && product.salePrice < product.price;
+
+    final singleSalePercentage = singleSaleIsValid
+        ? controller.calculateSalePercentage(product.price, product.salePrice)
+        : null;
+
+    // Tìm biến thể có giá bán thực tế thấp nhất.
+    dynamic cheapestVariation;
+    dynamic mostExpensiveVariation;
+
+    if (variations.isNotEmpty) {
+      cheapestVariation = variations.first;
+      mostExpensiveVariation = variations.first;
+
+      for (final variation in variations.skip(1)) {
+        if (_effectivePrice(variation) < _effectivePrice(cheapestVariation)) {
+          cheapestVariation = variation;
+        }
+
+        if (_effectivePrice(variation) > _effectivePrice(mostExpensiveVariation)) {
+          mostExpensiveVariation = variation;
+        }
+      }
+    }
+
+    final variableSaleIsValid =
+        cheapestVariation != null &&
+        _variationOriginalPrice(cheapestVariation) > _effectivePrice(cheapestVariation);
+
+    final variableSalePercentage = variableSaleIsValid
+        ? controller.calculateSalePercentage(
+            _variationOriginalPrice(cheapestVariation),
+            _effectivePrice(cheapestVariation),
+          )
+        : null;
+
+    final salePercentage = _isSingleProduct
+        ? singleSalePercentage
+        : _isVariableProduct
+        ? variableSalePercentage
+        : null;
+
+    final lowestVariablePrice = cheapestVariation == null
+        ? product.price
+        : _effectivePrice(cheapestVariation);
+
+    final highestVariablePrice = mostExpensiveVariation == null
+        ? product.price
+        : _effectivePrice(mostExpensiveVariation);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Giá và phần trăm khuyến mãi.
         Row(
           children: [
             if (salePercentage != null)
@@ -27,65 +111,78 @@ class ProductMetaData extends StatelessWidget {
                 height: 28,
                 width: 50,
                 radius: 10,
-                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                backgroundColor: Colors.yellowAccent.withOpacity(0.8),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                backgroundColor: Colors.yellowAccent.withValues(alpha: 0.8),
                 child: Text(
                   '$salePercentage%',
                   style: Theme.of(context).textTheme.labelLarge!.apply(color: Colors.black),
                 ),
               ),
-            SizedBox(width: 5),
-            // Single
-            if (product.productType == ProductType.single.toString() && product.salePrice <= 0)
+
+            if (salePercentage != null) const SizedBox(width: 8),
+
+            if (_isSingleProduct) ...[
+              if (singleSaleIsValid)
+                ProductPriceText(price: product.price, lineThrough: true, isLarge: false),
+              if (singleSaleIsValid) const SizedBox(width: 8),
+              ProductPriceText(
+                price: singleSaleIsValid ? controller.getProductPrice(product) : product.price,
+              ),
+            ] else if (_isVariableProduct) ...[
+              if (variations.isEmpty)
+                ProductPriceText(price: product.price)
+              else ...[
+                ProductPriceText(price: lowestVariablePrice),
+                if (highestVariablePrice > lowestVariablePrice) ...[
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6),
+                    child: Text('-', style: TextStyle(fontSize: 24, color: Colors.red)),
+                  ),
+                  ProductPriceText(price: highestVariablePrice),
+                ],
+              ],
+            ] else
               ProductPriceText(price: product.price),
-            if (product.productType == ProductType.single.toString() && product.salePrice > 0)
-              ProductPriceText(price: product.price, lineThrough: true, isLarge: false),
-            SizedBox(width: 5),
-            if (product.productType == ProductType.single.toString() && product.salePrice > 0)
-              ProductPriceText(price: controller.getProductPrice(product)),
-            // Variable
-            if (product.productType == ProductType.variable.toString() && product.salePrice > 0)
-              ProductPriceText(price: controller.getProductPrice(product)),
-            product.productType == ProductType.variable.toString() && product.salePrice > 0
-                ? Row(
-                    children: const [
-                      SizedBox(width: 5),
-                      Text('-', style: TextStyle(fontSize: 32, color: Colors.red)),
-                      SizedBox(width: 4),
-                    ],
-                  )
-                : const SizedBox(),
-            if (product.productType == ProductType.variable.toString() && product.salePrice > 0)
-              ProductPriceText(price: controller.getHighestPrice(product)),
           ],
         ),
-        SizedBox(height: 10),
-        Row(children: [ProductTitleText(text: product.title, smallSize: false)]),
-        SizedBox(height: 10),
+
+        const SizedBox(height: 10),
+
+        // Tên sản phẩm.
+        Row(
+          children: [Expanded(child: ProductTitleText(text: product.title, smallSize: false))],
+        ),
+
+        const SizedBox(height: 10),
+
+        // Trạng thái tồn kho tổng thể của sản phẩm.
         Row(
           children: [
             BrandTitleText(title: 'Trạng thái: '),
+            const SizedBox(width: 4),
             Text(
-              controller.getProductStockStatus(product.stock),
-              style: Theme.of(context).textTheme.titleMedium!.apply(
-                color: controller.getProductStockStatus(product.stock).contains('Còn hàng')
-                    ? Colors.green
-                    : Colors.red,
-              ),
+              controller.getProductStockStatus(displayStock),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium!.apply(color: displayStock > 0 ? Colors.green : Colors.red),
             ),
           ],
         ),
+
+        const SizedBox(height: 8),
+
+        // Thương hiệu.
         Row(
           children: [
             CircularImage(
               isNetworkImage: true,
               width: 40,
               height: 40,
-              image: product.brand != null ? product.brand!.image : '',
+              image: product.brand?.image ?? '',
               overlayColor: THelperFunctions.isDarkMode(context) ? Colors.white : Colors.black,
             ),
-
-            BrandTitleWithVerifiedIcon(title: product.brand != null ? product.brand!.name : ''),
+            const SizedBox(width: 8),
+            Expanded(child: BrandTitleWithVerifiedIcon(title: product.brand?.name ?? '')),
           ],
         ),
       ],

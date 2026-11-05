@@ -30,9 +30,14 @@ class OrderRepository extends GetxController {
   }
 
   // SAVE ORDER
+
   Future<void> saveOrder(OrderModel order, String userId) async {
     if (userId.isEmpty) {
       throw Exception('User ID không hợp lệ');
+    }
+
+    if (order.items.isEmpty) {
+      throw Exception('Đơn hàng không có sản phẩm.');
     }
 
     await _db.runTransaction((transaction) async {
@@ -40,66 +45,157 @@ class OrderRepository extends GetxController {
           .map((item) => _db.collection('Products').doc(item.productId))
           .toList();
 
-      // ✅ 1. READ ALL FIRST
-      final productSnapshots = <DocumentSnapshot>[];
+      // Đọc toàn bộ sản phẩm trước khi ghi.
+      final productSnapshots = <DocumentSnapshot<Map<String, dynamic>>>[];
+
       for (final ref in productRefs) {
-        final snap = await transaction.get(ref);
-        productSnapshots.add(snap);
+        final snapshot = await transaction.get(ref);
+        productSnapshots.add(snapshot);
       }
 
-      // ✅ 2. THEN WRITE
+      // Kiểm tra và chuẩn bị dữ liệu tồn kho.
+      final updates = <DocumentReference<Map<String, dynamic>>, Map<String, dynamic>>{};
+
       for (int i = 0; i < order.items.length; i++) {
         final item = order.items[i];
-        final productSnap = productSnapshots[i];
+        final productSnapshot = productSnapshots[i];
 
-        if (!productSnap.exists) {
+        if (!productSnapshot.exists) {
           throw Exception('Sản phẩm không tồn tại: ${item.productId}');
         }
 
-        final productData = productSnap.data() as Map<String, dynamic>;
-        final productType = productData['ProductType'] ?? 'ProductType.single';
+        final productData = productSnapshot.data();
 
-        if (productType == 'ProductType.single') {
-          final currentStock = (productData['Stock'] as num?)?.toInt() ?? 0;
+        if (productData == null) {
+          throw Exception('Dữ liệu sản phẩm không hợp lệ: ${item.productId}');
+        }
 
-          if (currentStock < item.quantity) {
-            throw Exception('Hết hàng');
+        dynamic readField(String currentKey, String legacyKey) {
+          if (productData.containsKey(currentKey)) {
+            return productData[currentKey];
+          }
+          return productData[legacyKey];
+        }
+
+        final rawProductType = readField('productType', 'ProductType')?.toString() ?? 'single';
+
+        final productType = rawProductType.replaceFirst('ProductType.', '').trim().toLowerCase();
+
+        final isVariable = productType == 'variable';
+
+        final stockKey = productData.containsKey('stock') ? 'stock' : 'Stock';
+        final soldKey = productData.containsKey('sold') ? 'sold' : 'Sold';
+
+        final updateData = updates.putIfAbsent(
+          productSnapshot.reference,
+          () => <String, dynamic>{},
+        );
+
+        if (!isVariable) {
+          // Sản phẩm đơn.
+          final currentStock = (productData[stockKey] as num?)?.toInt() ?? 0;
+
+          // Nếu cùng sản phẩm xuất hiện nhiều lần trong đơn,
+          // phải tính cả số lượng đã được xử lý trước đó.
+          final alreadyReserved = (updateData['_reservedStock'] as int?) ?? 0;
+
+          final remainingStock = currentStock - alreadyReserved;
+
+          if (remainingStock < item.quantity) {
+            throw Exception('Sản phẩm ${item.title} không đủ tồn kho.');
           }
 
-          transaction.update(productSnap.reference, {
-            'Stock': FieldValue.increment(-item.quantity),
-            'Sold': FieldValue.increment(item.quantity),
-          });
+          updateData['_reservedStock'] = alreadyReserved + item.quantity;
         } else {
-          final variations = List<Map<String, dynamic>>.from(
-            productData['ProductVariations'] ?? [],
-          );
+          // Sản phẩm có biến thể.
+          final variationsKey = productData.containsKey('productVariations')
+              ? 'productVariations'
+              : 'ProductVariations';
 
-          final index = variations.indexWhere((v) => v['Id'] == item.variationId);
+          final rawVariations = productData[variationsKey];
 
-          if (index == -1) throw Exception('Không tìm thấy biến thể');
-
-          final variation = variations[index];
-          final currentStock = (variation['Stock'] ?? 0);
-
-          if (currentStock < item.quantity) {
-            throw Exception('Hết hàng');
+          if (rawVariations is! List) {
+            throw Exception('Danh sách biến thể không hợp lệ.');
           }
 
-          variations[index] = {
+          final variations = rawVariations
+              .map((variation) => Map<String, dynamic>.from(variation as Map))
+              .toList();
+
+          final variationIndex = variations.indexWhere((variation) {
+            final id = (variation['Id'] ?? variation['id'] ?? '').toString();
+            return id == item.variationId;
+          });
+
+          if (variationIndex == -1) {
+            throw Exception('Không tìm thấy biến thể của sản phẩm ${item.title}.');
+          }
+
+          final variation = variations[variationIndex];
+
+          final variationStockKey = variation.containsKey('stock') ? 'stock' : 'Stock';
+
+          final variationSoldKey = variation.containsKey('sold') ? 'sold' : 'Sold';
+
+          final currentStock = (variation[variationStockKey] as num?)?.toInt() ?? 0;
+
+          if (currentStock < item.quantity) {
+            throw Exception('Biến thể của sản phẩm ${item.title} không đủ tồn kho.');
+          }
+
+          variations[variationIndex] = {
             ...variation,
-            'Stock': currentStock - item.quantity,
-            'Sold': (variation['Sold'] ?? 0) + item.quantity,
+            variationStockKey: currentStock - item.quantity,
+            variationSoldKey: ((variation[variationSoldKey] as num?)?.toInt() ?? 0) + item.quantity,
           };
 
-          transaction.update(productSnap.reference, {
-            'ProductVariations': variations,
-            'Sold': FieldValue.increment(item.quantity),
-          });
+          updateData[variationsKey] = variations;
         }
+
+        // Tăng Sold tổng của sản phẩm.
+        final alreadySold = (updateData['_reservedSold'] as int?) ?? 0;
+
+        updateData['_reservedSold'] = alreadySold + item.quantity;
+
+        updateData['_soldKey'] = soldKey;
+        updateData['_stockKey'] = stockKey;
       }
 
-      // ✅ SAVE ORDER (WRITE cuối cùng)
+      // Ghi dữ liệu tồn kho.
+      for (final entry in updates.entries) {
+        final data = Map<String, dynamic>.from(entry.value);
+
+        final reservedStock = data.remove('_reservedStock') as int?;
+        final reservedSold = data.remove('_reservedSold') as int?;
+
+        final stockKey = data.remove('_stockKey') as String?;
+        final soldKey = data.remove('_soldKey') as String?;
+
+        // Nếu là sản phẩm đơn, cập nhật tồn kho.
+        if (reservedStock != null && stockKey != null) {
+          final productData = productSnapshots
+              .firstWhere((snapshot) => snapshot.reference == entry.key)
+              .data()!;
+
+          final currentStock = (productData[stockKey] as num?)?.toInt() ?? 0;
+
+          data[stockKey] = currentStock - reservedStock;
+        }
+
+        if (reservedSold != null && soldKey != null) {
+          final productData = productSnapshots
+              .firstWhere((snapshot) => snapshot.reference == entry.key)
+              .data()!;
+
+          final currentSold = (productData[soldKey] as num?)?.toInt() ?? 0;
+
+          data[soldKey] = currentSold + reservedSold;
+        }
+
+        transaction.update(entry.key, data);
+      }
+
+      // Lưu đơn hàng trong cùng transaction.
       final orderRef = _db.collection('Users').doc(userId).collection('Orders').doc(order.id);
 
       transaction.set(orderRef, {

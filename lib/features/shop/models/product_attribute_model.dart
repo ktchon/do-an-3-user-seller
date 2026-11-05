@@ -9,6 +9,11 @@ class ProductAttributeModel {
     return {'Name': name, 'Values': values};
   }
 
+  static List<String> _toStringList(dynamic value) {
+    if (value is! Iterable) return const [];
+    return value.where((item) => item != null).map((item) => item.toString()).toList();
+  }
+
   /// Map Json oriented document snapshot from Firebase to Model
   factory ProductAttributeModel.fromJson(Map<String, dynamic> document) {
     final data = document;
@@ -16,8 +21,8 @@ class ProductAttributeModel {
     if (data.isEmpty) return ProductAttributeModel();
 
     return ProductAttributeModel(
-      name: data.containsKey('Name') ? data['Name'] : '',
-      values: List<String>.from(data['Values']),
+      name: (data['Name'] ?? data['name'] ?? '').toString(),
+      values: _toStringList(data['Values'] ?? data['values']),
     );
   }
 }

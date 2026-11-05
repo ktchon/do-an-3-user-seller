@@ -10,6 +10,7 @@ import 'package:shop_app/features/shop/controllers/products/cart_conntroller.dar
 import 'package:shop_app/features/shop/controllers/products/image_controller.dart';
 import 'package:shop_app/features/shop/controllers/products/variation_controller.dart';
 import 'package:shop_app/features/shop/controllers/reviews/review_controller.dart';
+import 'package:shop_app/features/shop/controllers/search/search_controller.dart';
 
 import '../utils/helpers/network_manager.dart';
 
@@ -29,5 +30,6 @@ class GeneralBindings extends Bindings {
     Get.put(OrderTrackingController());
     Get.put(NotificationController(), permanent: true);
     Get.put(ImagesController());
+    Get.put(CSearchController());
   }
 }

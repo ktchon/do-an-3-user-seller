@@ -27,11 +27,10 @@ class CheckoutScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final cartController = CartController.instance;
     final orderController = Get.put(OrderController());
+
     return Scaffold(
       appBar: AppBar(
-        iconTheme: IconThemeData(
-          color: Colors.white, // màu icon back
-        ),
+        iconTheme: IconThemeData(color: Colors.white),
         title: Text(
           'Đơn hàng',
           style: Theme.of(context).textTheme.headlineMedium!.apply(color: Colors.white),
@@ -45,29 +44,28 @@ class CheckoutScreen extends StatelessWidget {
             children: [
               // Sản phẩm
               Obx(() {
-                final items = cartController.isBuyNow.value
-                    ? cartController.buyNowItems
-                    : cartController.cartItems;
+                final items = cartController.currentItems.toList();
 
                 return CartItems(items: items, showAddRemoveButton: false);
               }),
+
               SizedBox(height: 30),
+
               // Mã giảm giá
               CouponCode(),
+
               SizedBox(height: 30),
+
               // Số lượng đơn hàng
               RoundedContainer(
                 showBorder: true,
                 borderColor: THelperFunctions.isDarkMode(context) ? Colors.white : Colors.grey,
                 child: Column(
                   children: [
-                    // Tính tiền
                     BillingAmountSection(),
                     SizedBox(height: 12),
-                    // Phương thức thanh toán
                     BillingPaymentSection(),
                     SizedBox(height: 12),
-                    // Địa chỉ
                     BillinngAddressSection(),
                     SizedBox(height: 12),
                   ],
@@ -77,31 +75,35 @@ class CheckoutScreen extends StatelessWidget {
           ),
         ),
       ),
+
       bottomNavigationBar: Padding(
         padding: EdgeInsets.all(20),
         child: Obx(() {
-          final items = cartController.isBuyNow.value
-              ? cartController.buyNowItems
-              : cartController.cartItems;
-          double subTotal = 0;
-          for (var item in items) {
-            subTotal += item.price * item.quantity;
-          }
-          final discount = CouponController.instance.discount.value;
-          final totalAmount = CPricingCalculator.calculateTotalWithDiscount(
-            subTotal: subTotal,
-            discount: discount,
-            location: "Hồ Chí Minh",
+          // Luôn sử dụng cùng danh sách sản phẩm với Checkout.
+          final items = cartController.currentItems.toList();
+
+          final subTotal = items.fold<double>(
+            0,
+            (total, item) => total + item.price * item.quantity,
           );
+
+          final shipping = CPricingCalculator.calculateShippingCost(subTotal, "Hồ Chí Minh");
+
+          final tax = CPricingCalculator.calculateTax(subTotal, 'VN');
+
+          final discount = CouponController.instance.discount.value;
+
+          final totalAmount = subTotal + shipping + tax - discount;
+
           return ElevatedButton(
-            onPressed: subTotal > 0
+            onPressed: items.isNotEmpty && subTotal > 0
                 ? () async {
-                    // Biến
                     final addressController = AddressController.instance;
+
                     final paymentMethod =
                         orderController.checkoutController.selectedPaymentMethod.value.name;
 
-                    /// ❌ Chưa có địa chỉ → chặn
+                    // Kiểm tra địa chỉ giao hàng.
                     if (addressController.selectedAddress.value.id.isEmpty) {
                       CLoaders.errorSnackBar(
                         title: 'Thiếu thông tin',
@@ -109,19 +111,31 @@ class CheckoutScreen extends StatelessWidget {
                       );
                       return;
                     }
-                    // QR
+
+                    // Ngăn đặt hàng nếu không có phương thức thanh toán.
+                    if (paymentMethod.trim().isEmpty) {
+                      CLoaders.errorSnackBar(
+                        title: 'Thiếu thông tin',
+                        message: 'Vui lòng chọn phương thức thanh toán',
+                      );
+                      return;
+                    }
+
+                    // Chuyển khoản ngân hàng.
                     if (paymentMethod == "Chuyển khoản ngân hàng") {
                       Get.to(() => QRPaymentScreen(amount: totalAmount));
                     }
-                    /// COD
+                    // Các phương thức còn lại giữ nguyên luồng hiện tại.
                     else {
                       await orderController.processOrder(totalAmount);
                     }
                   }
-                : () => CLoaders.errorSnackBar(
-                    title: 'Giỏ hàng trống',
-                    message: 'Vui lòng thêm sản phẩm vào giỏ hàng để tiếp tục thanh toán.',
-                  ),
+                : () {
+                    CLoaders.errorSnackBar(
+                      title: 'Giỏ hàng trống',
+                      message: 'Vui lòng chọn sản phẩm để tiếp tục thanh toán.',
+                    );
+                  },
             child: Text('Thanh Toán ${TFormatter.formatVND(totalAmount)}'),
           );
         }),

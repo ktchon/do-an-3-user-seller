@@ -1,53 +1,60 @@
 class CartItemModel {
-  String productId; // ID của sản phẩm (thường là ID chính từ database)
-  String title; // Tên sản phẩm
-  double price; // Giá của sản phẩm (sau khi áp dụng biến thể nếu có)
-  String? image; // Link ảnh sản phẩm (có thể null)
-  int quantity; // Số lượng trong giỏ hàng
-  String? variationId; // ID của biến thể (màu sắc, kích cỡ,...) - mặc định rỗng nếu không có
-  String brandName; // Tên thương hiệu
-  Map<String, String>?
-  selectedVariation; // Các lựa chọn biến thể đã chọn (ví dụ: {'Màu': 'Đen', 'Size': 'M'})
+  String productId;
+  String shopId;
+  String title;
+  String sku;
+  double price;
+  String? image;
+  int quantity;
+  int stock;
+  String? variationId;
+  String brandName;
+  Map<String, String>? selectedVariation;
 
-  // Constructor chính (sử dụng named parameters)
   CartItemModel({
-    required this.productId, // Bắt buộc
-    required this.quantity, // Bắt buộc
-    this.variationId = '', // Mặc định rỗng nếu không truyền
-    this.image, // Có thể null
-    this.price = 0.0, // Mặc định 0 nếu không truyền
-    this.title = '', // Mặc định rỗng
-    this.brandName = '', // Mặc định rỗng
-    this.selectedVariation, // Có thể null
+    required this.productId,
+    required this.quantity,
+    this.shopId = '',
+    this.title = '',
+    this.sku = '',
+    this.price = 0.0,
+    this.image,
+    this.stock = 0,
+    this.variationId = '',
+    this.brandName = '',
+    this.selectedVariation,
   });
 
-  // Factory constructor tạo một CartItem rỗng (dùng để khởi tạo giỏ hàng ban đầu)
-  static CartItemModel empty() => CartItemModel(productId: '', quantity: 0);
+  static CartItemModel empty() {
+    return CartItemModel(productId: '', quantity: 0);
+  }
 
-  /// Chuyển đối tượng CartItemModel thành Map<String, dynamic> để lưu vào JSON
-  /// (thường dùng khi gửi dữ liệu lên server hoặc lưu vào local storage như SharedPreferences, Hive, ...)
   Map<String, dynamic> toJson() {
     return {
       'productId': productId,
+      'shopId': shopId,
       'title': title,
+      'sku': sku,
       'price': price,
       'image': image,
       'quantity': quantity,
+      'stock': stock,
       'variationId': variationId,
       'brandName': brandName,
-      'selectedVariation': selectedVariation, // Map sẽ tự động serialize thành JSON object
+      'selectedVariation': selectedVariation,
     };
   }
 
-  /// Tạo đối tượng CartItemModel từ dữ liệu JSON (Map)
-  /// (thường dùng khi nhận dữ liệu từ server hoặc đọc từ local storage)
   factory CartItemModel.fromJson(Map<String, dynamic> json) {
     return CartItemModel(
       productId: json['productId'] as String? ?? '',
+      shopId: json['shopId'] as String? ?? '',
       title: json['title'] as String? ?? '',
+      sku: json['sku'] as String? ?? '',
       price: (json['price'] as num?)?.toDouble() ?? 0.0,
       image: json['image'] as String?,
       quantity: (json['quantity'] as num?)?.toInt() ?? 0,
+      stock: (json['stock'] as num?)?.toInt() ?? 0,
       variationId: json['variationId'] as String? ?? '',
       brandName: json['brandName'] as String? ?? '',
       selectedVariation: json['selectedVariation'] != null

@@ -17,6 +17,10 @@ class NavigationMenu extends StatelessWidget {
     // Đăng ký sớm để Firestore stream bắt đầu ngay khi vào app
     Get.put(NotificationController());
 
+    // Định nghĩa màu chủ đạo khi được chọn (ví dụ màu xanh lá)
+    final Color selectedColor = Colors.green;
+    final Color unselectedColor = Colors.grey.shade600;
+
     return Scaffold(
       bottomNavigationBar: Obx(() {
         // ⚠️ QUAN TRỌNG: đọc unreadCount BÊN TRONG Obx
@@ -27,57 +31,57 @@ class NavigationMenu extends StatelessWidget {
         return Container(
           decoration: BoxDecoration(
             color: Colors.white,
-            border: const Border(
-              top: BorderSide(
-                color: Color(0xFFE0E0E0), 
-                width: 1.0,
-              ),
-            ),
+            border: const Border(top: BorderSide(color: Color(0xFFE0E0E0), width: 1.0)),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.04),
+                color: Colors.black.withValues(alpha: 0.04),
                 blurRadius: 10,
                 offset: const Offset(0, -3),
               ),
             ],
           ),
-          child: NavigationBar(
-            backgroundColor: Colors.white,
-            height: 70,
-            elevation: 0,
-            selectedIndex: selectedIndex,
-            onDestinationSelected: (index) => controller.selectedIndex.value = index,
-            destinations: [
-              const NavigationDestination(
-                selectedIcon: Icon(Iconsax.home_copy, color: Colors.green),
-                icon: Icon(Iconsax.home_copy),
-                label: 'Trang chủ',
-              ),
-              const NavigationDestination(
-                selectedIcon: Icon(Iconsax.shop_copy, color: Colors.green),
-                icon: Icon(Iconsax.shop_copy),
-                label: 'Cửa hàng',
-              ),
-              const NavigationDestination(
-                selectedIcon: Icon(Iconsax.heart_copy, color: Colors.red),
-                icon: Icon(Iconsax.heart_copy),
-                label: 'Yêu thích',
-              ),
-              NavigationDestination(
-                selectedIcon: _BadgeIcon(
-                  icon: Iconsax.notification_copy,
-                  color: Colors.green,
-                  count: unread,
+          child: NavigationBarTheme(
+            data: NavigationBarThemeData(
+              // Loại bỏ hiệu ứng container màu nhạt khi chọn
+              indicatorColor: Colors.transparent,
+
+              
+              iconTheme: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.selected)) {
+                  return IconThemeData(color: selectedColor);
+                }
+                return IconThemeData(color: unselectedColor);
+              }),
+
+              // Đồng bộ màu và style cho Label (chữ) theo trạng thái
+              labelTextStyle: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.selected)) {
+                  return TextStyle(color: selectedColor, fontWeight: FontWeight.w600, fontSize: 12);
+                }
+                return TextStyle(
+                  color: unselectedColor,
+                  fontWeight: FontWeight.normal,
+                  fontSize: 12,
+                );
+              }),
+            ),
+            child: NavigationBar(
+              backgroundColor: Colors.white,
+              height: 70,
+              elevation: 0,
+              selectedIndex: selectedIndex,
+              onDestinationSelected: (index) => controller.selectedIndex.value = index,
+              destinations: [
+                const NavigationDestination(icon: Icon(Iconsax.home_copy), label: 'Trang chủ'),
+                const NavigationDestination(icon: Icon(Iconsax.shop_copy), label: 'Cửa hàng'),
+                const NavigationDestination(icon: Icon(Iconsax.heart_copy), label: 'Yêu thích'),
+                NavigationDestination(
+                  icon: _BadgeIcon(icon: Iconsax.notification_copy, count: unread),
+                  label: 'Thông báo',
                 ),
-                icon: _BadgeIcon(icon: Iconsax.notification_copy, count: unread),
-                label: 'Thông báo',
-              ),
-              const NavigationDestination(
-                selectedIcon: Icon(Iconsax.user_copy, color: Colors.green),
-                icon: Icon(Iconsax.user_copy),
-                label: 'Hồ sơ',
-              ),
-            ],
+                const NavigationDestination(icon: Icon(Iconsax.user_copy), label: 'Hồ sơ'),
+              ],
+            ),
           ),
         );
       }),
@@ -130,7 +134,7 @@ class NavigationController extends GetxController {
     HomeScreen(),
     StoreScreen(),
     FavouriteScrenn(),
-    const NotificationScreen(),
+    NotificationScreen(),
     SettingScreen(),
   ];
 }

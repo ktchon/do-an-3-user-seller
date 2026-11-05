@@ -6,12 +6,12 @@ import 'package:get/get_rx/src/rx_types/rx_types.dart';
 import 'package:get/get_state_manager/src/simple/get_controllers.dart';
 import 'package:shop_app/data/cart/cart_item_repository.dart';
 import 'package:shop_app/features/shop/controllers/coupon/coupon_controller.dart';
-import 'package:shop_app/features/shop/controllers/products/variation_controller.dart';
 import 'package:shop_app/features/shop/models/cart_item_model.dart';
 import 'package:shop_app/features/shop/models/product_model.dart';
 import 'package:shop_app/utils/constants/enums.dart';
 import 'package:shop_app/utils/popups/loaders.dart';
 import 'package:shop_app/utils/storage/storage_utility.dart';
+import 'package:shop_app/features/shop/models/product_variation_model.dart';
 
 class CartController extends GetxController {
   static CartController get instance => Get.find();
@@ -25,10 +25,8 @@ class CartController extends GetxController {
   final RxBool isBuyNow = false.obs;
   final RxList<CartItemModel> buyNowItems = <CartItemModel>[].obs;
 
-  final VariationController variationController = VariationController.instance;
   final couponController = CouponController.instance;
-  List<CartItemModel> get currentItems => isBuyNow.value ? buyNowItems : cartItems;
-
+  List<CartItemModel> get currentItems => isBuyNow.value ? buyNowItems : selectedCartItems;
   CartController() {
     loadCartItems();
   }
@@ -54,6 +52,7 @@ class CartController extends GetxController {
           // Đã có local → giữ quantity local (ưu tiên UI)
         } else {
           cartItems.add(cloudItem);
+          selectedCartItemKeys.add(getCartItemKey(cloudItem));
         }
       }
       updateCart();
@@ -71,75 +70,121 @@ class CartController extends GetxController {
   }
 
   /// Thêm sản phẩm vào giỏ hàng
-  void addToCart(ProductModel product) {
-    // Kiểm tra số lượng đã chọn
-    if (productQuantityInCart.value < 1) {
+  /// Thêm sản phẩm vào giỏ hàng.
+  /// Với sản phẩm variable, phải truyền đúng biến thể khách đã chọn.
+  void addToCart(ProductModel product, {ProductVariationModel? selectedVariation}) {
+    final quantity = productQuantityInCart.value;
+
+    if (quantity < 1) {
       CLoaders.customToast(message: 'Vui lòng chọn số lượng');
       return;
     }
 
-    // Kiểm tra nếu sản phẩm có biến thể (variation) thì phải chọn biến thể
-    if (product.productType == ProductType.variable.toString() &&
-        variationController.selectedVariation.value.id.isEmpty) {
-      CLoaders.customToast(message: 'Vui lòng chọn biến thể (màu sắc, kích cỡ,...)');
-      return;
-    }
+    final isVariable = _isVariableProduct(product);
 
-    // Kiểm tra tình trạng tồn kho
-    if (product.productType == ProductType.variable.toString()) {
-      if (variationController.selectedVariation.value.stock < 1) {
-        CLoaders.warningSnackBar(message: 'Biến thể bạn chọn đã hết hàng.', title: 'Lỗi!');
+    ProductVariationModel? variation;
+
+    if (isVariable) {
+      if (selectedVariation == null || selectedVariation.id.trim().isEmpty) {
+        CLoaders.customToast(message: 'Vui lòng chọn đầy đủ phân loại sản phẩm.');
+        return;
+      }
+
+      // Đối chiếu ID với danh sách biến thể thuộc chính sản phẩm này.
+      // Không sử dụng trực tiếp một biến thể có thể còn sót từ sản phẩm khác.
+      for (final item in product.productVariations ?? []) {
+        if (item.id == selectedVariation.id) {
+          variation = item;
+          break;
+        }
+      }
+
+      if (variation == null) {
+        CLoaders.warningSnackBar(
+          title: 'Biến thể không hợp lệ',
+          message: 'Vui lòng chọn lại phân loại sản phẩm.',
+        );
+        return;
+      }
+
+      if (variation.stock <= 0) {
+        CLoaders.warningSnackBar(title: 'Hết hàng', message: 'Biến thể bạn chọn đã hết hàng.');
+        return;
+      }
+
+      if (quantity > variation.stock) {
+        CLoaders.warningSnackBar(
+          title: 'Vượt quá tồn kho',
+          message: 'Số lượng vượt quá tồn kho của phân loại đã chọn.',
+        );
         return;
       }
     } else {
-      if (product.stock < 1) {
-        CLoaders.warningSnackBar(message: 'Sản phẩm này đã hết hàng.', title: 'Lỗi!');
+      if (product.stock <= 0) {
+        CLoaders.warningSnackBar(title: 'Hết hàng', message: 'Sản phẩm này đã hết hàng.');
+        return;
+      }
+
+      if (quantity > product.stock) {
+        CLoaders.warningSnackBar(
+          title: 'Vượt quá tồn kho',
+          message: 'Số lượng vượt quá tồn kho sản phẩm.',
+        );
         return;
       }
     }
-    // Chuyển đổi ProductModel → CartItemModel
-    final selectedCartItem = convertToCartItem(product, productQuantityInCart.value);
 
-    // Kiểm tra xem sản phẩm + biến thể đã có trong giỏ chưa
-    int index = cartItems.indexWhere(
-      (cartItem) =>
-          cartItem.productId == selectedCartItem.productId &&
-          cartItem.variationId == selectedCartItem.variationId,
+    final selectedCartItem = convertToCartItem(product, quantity, selectedVariation: variation);
+
+    final index = cartItems.indexWhere(
+      (item) =>
+          item.productId == selectedCartItem.productId &&
+          (item.variationId ?? '') == (selectedCartItem.variationId ?? ''),
     );
 
     if (index >= 0) {
-      // Đã có → cập nhật số lượng (thay vì add mới)
-      cartItems[index].quantity = selectedCartItem.quantity;
+      // Cập nhật số lượng theo giá trị đang hiển thị ở Product Detail.
+      // Không cộng thêm lần nữa vì số lượng này có thể đã bao gồm
+      // số lượng hiện có trong giỏ.
+      cartItems[index] = selectedCartItem;
     } else {
-      // Chưa có → thêm mới vào danh sách
       cartItems.add(selectedCartItem);
     }
 
-    updateCart(); // Cập nhật tổng tiền, số lượng, lưu trữ...
+    updateCart();
 
-    // Đồng bộ ngay lên Firebase
-    cartRepository.addOrUpdateItem(selectedCartItem);
+    selectedCartItemKeys.add(getCartItemKey(selectedCartItem));
+    selectedCartItemKeys.refresh();
 
     CLoaders.customToast(message: 'Sản phẩm đã được thêm vào giỏ hàng.');
   }
 
   /// Tăng 1 sản phẩm vào giỏ (dùng cho nút +)
   void addOneToCart(CartItemModel item) {
-    int index = cartItems.indexWhere(
+    final index = cartItems.indexWhere(
       (cartItem) =>
-          cartItem.productId == item.productId && cartItem.variationId == item.variationId,
+          cartItem.productId == item.productId &&
+          (cartItem.variationId ?? '') == (item.variationId ?? ''),
     );
 
-    if (index >= 0) {
-      cartItems[index].quantity += 1;
-      cartItems.refresh();
-      updateCart();
-      // Đồng bộ Firebase
-      cartRepository.addOrUpdateItem(item);
-    } else {
-      cartItems.add(item);
-      updateCart();
+    if (index < 0) return;
+
+    final currentItem = cartItems[index];
+
+    // stock = 0 có thể là dữ liệu giỏ hàng cũ chưa có snapshot.
+    // Không áp dụng giới hạn từ snapshot cũ trong trường hợp này.
+    if (currentItem.stock > 0 && currentItem.quantity >= currentItem.stock) {
+      CLoaders.warningSnackBar(
+        title: 'Vượt quá tồn kho',
+        message: 'Số lượng đã đạt tồn kho hiện tại.',
+      );
+      return;
     }
+
+    currentItem.quantity += 1;
+
+    cartItems.refresh();
+    updateCart();
   }
 
   /// Giảm 1 sản phẩm khỏi giỏ (dùng cho nút -)
@@ -192,11 +237,21 @@ class CartController extends GetxController {
         child: ElevatedButton(
           onPressed: () {
             final itemToRemove = cartItems[index];
+            final itemKey = getCartItemKey(itemToRemove);
+
+            // Xóa trạng thái chọn trước khi xóa sản phẩm.
+            selectedCartItemKeys.remove(itemKey);
+
+            // Xóa khỏi danh sách giỏ hàng.
             cartItems.removeAt(index);
-            // XÓA TRÊN FIREBASE NGAY LẬP TỨC
+
+            // Xóa trên Firebase.
             cartRepository.removeItem(itemToRemove);
+
             updateCart();
+
             CLoaders.customToast(message: 'Sản phẩm đã được xóa khỏi giỏ hàng.');
+
             Get.back();
           },
           style: ElevatedButton.styleFrom(
@@ -213,30 +268,40 @@ class CartController extends GetxController {
     );
   }
 
-  /// Chuyển đổi từ ProductModel sang CartItemModel
-  CartItemModel convertToCartItem(ProductModel product, int quantity) {
-    // Với sản phẩm đơn (single) → reset biến thể đã chọn
-    if (product.productType == ProductType.single.toString()) {
-      variationController.resetSelectedAttributes();
-    }
+  /// Chuyển đổi ProductModel thành CartItemModel.
+  CartItemModel convertToCartItem(
+    ProductModel product,
+    int quantity, {
+    ProductVariationModel? selectedVariation,
+  }) {
+    final isVariable = _isVariableProduct(product);
 
-    final variation = variationController.selectedVariation.value;
-    final isVariation = variation.id.isNotEmpty;
+    final variation = isVariable ? selectedVariation : null;
 
-    // Xác định giá (ưu tiên giá sale nếu có)
-    final price = isVariation
-        ? (variation.salePrice > 0.0 ? variation.salePrice : variation.price)
-        : (product.salePrice > 0.0 ? product.salePrice : product.price);
+    final originalPrice = variation?.price ?? product.price;
+    final salePrice = variation?.salePrice ?? product.salePrice;
+
+    // Chỉ áp dụng giá khuyến mãi nếu hợp lệ.
+    final effectivePrice = salePrice > 0 && salePrice < originalPrice ? salePrice : originalPrice;
+
+    final variationImage = variation?.image.trim() ?? '';
+
+    final image = variationImage.isNotEmpty ? variationImage : product.thumbnail;
 
     return CartItemModel(
       productId: product.id,
+      shopId: product.shopId,
       title: product.title,
-      price: price,
+      sku: variation?.sku.trim().isNotEmpty == true ? variation!.sku : product.sku,
+      price: effectivePrice,
       quantity: quantity,
-      variationId: variation.id,
-      image: isVariation ? variation.image : product.thumbnail,
-      brandName: product.brand != null ? product.brand!.name : '',
-      selectedVariation: isVariation ? variation.attributeValues : null,
+      stock: variation?.stock ?? product.stock,
+      variationId: variation?.id ?? '',
+      image: image,
+      brandName: product.brand?.name ?? '',
+      selectedVariation: variation == null
+          ? null
+          : Map<String, String>.from(variation.attributeValues),
     );
   }
 
@@ -280,6 +345,7 @@ class CartController extends GetxController {
             .map((item) => CartItemModel.fromJson(item as Map<String, dynamic>))
             .toList(),
       );
+      selectedCartItemKeys.assignAll(cartItems.map(getCartItemKey));
       updateCartTotals();
     }
   }
@@ -300,33 +366,68 @@ class CartController extends GetxController {
     return foundItem.quantity;
   }
 
-  /// Xóa sạch toàn bộ giỏ hàng
   void clearCart() {
     productQuantityInCart.value = 0;
+
+    // Xóa cả danh sách sản phẩm và trạng thái checkbox.
     cartItems.clear();
+    selectedCartItemKeys.clear();
+
     updateCart();
+
     cartRepository.clearAll();
   }
 
-  /// Cập nhật số lượng sản phẩm đã được thêm vào giỏ hàng.
-  void updateAlreadyAddedProductCount(ProductModel product) {
-    // Nếu sản phẩm KHÔNG có biến thể (single product) → lấy tổng số lượng trong giỏ
-    // Nếu có biến thể → chỉ hiển thị số lượng khi người dùng đã chọn 1 biến thể cụ thể,
-    // còn chưa chọn thì mặc định là 0.
-    if (product.productType == ProductType.single.toString()) {
-      productQuantityInCart.value = getProductQuantityInCart(product.id);
-    } else {
-      // Lấy ID của biến thể đang được chọn (nếu có)
-      final variationId = variationController.selectedVariation.value.id;
-
-      if (variationId.isNotEmpty) {
-        // Đã chọn biến thể → lấy số lượng của biến thể đó trong giỏ
-        productQuantityInCart.value = getVariationQuantityInCart(product.id, variationId);
-      } else {
-        // Chưa chọn biến thể nào → hiển thị 0
-        productQuantityInCart.value = 0;
-      }
+  /// Hoàn tất checkout và chỉ xóa những sản phẩm thực sự đã mua.
+  ///
+  /// - Checkout từ Cart: chỉ xóa các item đã chọn.
+  /// - Buy Now: không tác động đến giỏ hàng thông thường.
+  Future<void> completeCheckout(
+    List<CartItemModel> purchasedItems, {
+    required bool wasBuyNow,
+  }) async {
+    if (wasBuyNow) {
+      buyNowItems.clear();
+      isBuyNow.value = false;
+      return;
     }
+
+    if (purchasedItems.isEmpty) return;
+
+    final purchasedKeys = purchasedItems.map(getCartItemKey).toSet();
+
+    // Chỉ xóa các sản phẩm thuộc đơn hàng vừa tạo.
+    final itemsToRemove = cartItems
+        .where((item) => purchasedKeys.contains(getCartItemKey(item)))
+        .toList();
+
+    for (final item in itemsToRemove) {
+      await cartRepository.removeItem(item);
+    }
+
+    cartItems.removeWhere((item) => purchasedKeys.contains(getCartItemKey(item)));
+
+    selectedCartItemKeys.removeWhere(purchasedKeys.contains);
+
+    // Cập nhật tổng tiền, lưu local và đồng bộ Firebase.
+    updateCart();
+
+    selectedCartItemKeys.refresh();
+  }
+
+  /// Cập nhật số lượng sản phẩm đã được thêm vào giỏ hàng.
+  void updateAlreadyAddedProductCount(ProductModel product, {String? variationId}) {
+    if (!_isVariableProduct(product)) {
+      productQuantityInCart.value = getProductQuantityInCart(product.id);
+      return;
+    }
+
+    if (variationId == null || variationId.isEmpty) {
+      productQuantityInCart.value = 0;
+      return;
+    }
+
+    productQuantityInCart.value = getVariationQuantityInCart(product.id, variationId);
   }
 
   void addOrderItemsToCart(List<CartItemModel> items) {
@@ -342,6 +443,7 @@ class CartController extends GetxController {
       } else {
         /// Nếu chưa có → thêm mới
         cartItems.add(item);
+        selectedCartItemKeys.add(getCartItemKey(item));
       }
     }
 
@@ -353,45 +455,60 @@ class CartController extends GetxController {
     );
   }
 
-  void buyNow(ProductModel product) {
-    /// Kiểm tra số lượng
-    if (productQuantityInCart.value < 1) {
+  void buyNow(ProductModel product, {ProductVariationModel? selectedVariation}) {
+    final quantity = productQuantityInCart.value;
+
+    if (quantity < 1) {
       CLoaders.customToast(message: 'Vui lòng chọn số lượng');
       return;
     }
 
-    /// Kiểm tra biến thể
-    if (product.productType == ProductType.variable.toString() &&
-        variationController.selectedVariation.value.id.isEmpty) {
-      CLoaders.customToast(message: 'Vui lòng chọn biến thể');
-      return;
-    }
+    final isVariable = _isVariableProduct(product);
 
-    /// Kiểm tra stock
-    if (product.productType == ProductType.variable.toString()) {
-      if (variationController.selectedVariation.value.stock < 1) {
-        CLoaders.warningSnackBar(message: 'Biến thể đã hết hàng', title: 'Lỗi');
+    ProductVariationModel? variation;
+
+    if (isVariable) {
+      if (selectedVariation == null || selectedVariation.id.isEmpty) {
+        CLoaders.customToast(message: 'Vui lòng chọn biến thể');
+        return;
+      }
+
+      for (final item in product.productVariations ?? []) {
+        if (item.id == selectedVariation.id) {
+          variation = item;
+          break;
+        }
+      }
+
+      if (variation == null || variation.stock <= 0) {
+        CLoaders.warningSnackBar(title: 'Lỗi', message: 'Biến thể không hợp lệ hoặc đã hết hàng.');
+        return;
+      }
+
+      if (quantity > variation.stock) {
+        CLoaders.warningSnackBar(
+          title: 'Vượt quá tồn kho',
+          message: 'Số lượng vượt quá tồn kho của biến thể.',
+        );
         return;
       }
     } else {
-      if (product.stock < 1) {
-        CLoaders.warningSnackBar(message: 'Sản phẩm đã hết hàng', title: 'Lỗi');
+      if (product.stock <= 0 || quantity > product.stock) {
+        CLoaders.warningSnackBar(
+          title: 'Lỗi',
+          message: 'Số lượng không hợp lệ hoặc vượt quá tồn kho.',
+        );
         return;
       }
     }
 
-    /// 4. RESET COUPON
     couponController.appliedCoupon.value = null;
     couponController.discount.value = 0;
 
-    /// Convert item
-    final item = convertToCartItem(product, productQuantityInCart.value);
+    final item = convertToCartItem(product, quantity, selectedVariation: variation);
 
-    /// Set Buy Now mode
     isBuyNow.value = true;
-    buyNowItems.clear();
-    buyNowItems.add(item);
-    buyNowItems.refresh();
+    buyNowItems.assignAll([item]);
 
     couponController.revalidateCoupon(currentTotalPrice);
   }
@@ -402,5 +519,72 @@ class CartController extends GetxController {
       total += item.price * item.quantity;
     }
     return total;
+  }
+
+  bool _isVariableProduct(ProductModel product) {
+    final type = product.productType.trim().toLowerCase().replaceFirst('producttype.', '');
+
+    return type == 'variable';
+  }
+
+  /// Các cart item đang được chọn để thanh toán.
+  /// Dùng productId + variationId để phân biệt từng biến thể.
+  final RxSet<String> selectedCartItemKeys = <String>{}.obs;
+
+  /// Tạo khóa duy nhất cho từng mặt hàng trong giỏ.
+  String getCartItemKey(CartItemModel item) {
+    final variationId = item.variationId?.trim() ?? '';
+
+    return variationId.isEmpty ? item.productId : '${item.productId}_$variationId';
+  }
+
+  /// Danh sách mặt hàng được chọn để thanh toán.
+  List<CartItemModel> get selectedCartItems {
+    // Đọc .value để GetX ghi nhận dependency reactive.
+    final selectedKeys = selectedCartItemKeys.value;
+
+    return cartItems.where((item) => selectedKeys.contains(getCartItemKey(item))).toList();
+  }
+
+  /// Tổng tiền của các mặt hàng được chọn.
+  double get selectedTotalPrice {
+    return selectedCartItems.fold(0.0, (total, item) => total + item.price * item.quantity);
+  }
+
+  /// Tổng số lượng của các mặt hàng được chọn.
+  int get selectedNoOfItems {
+    return selectedCartItems.fold(0, (total, item) => total + item.quantity);
+  }
+
+  /// Kiểm tra tất cả mặt hàng đã được chọn chưa.
+  bool get isAllCartItemsSelected {
+    if (cartItems.isEmpty) return false;
+
+    final selectedKeys = selectedCartItemKeys.value;
+
+    return cartItems.every((item) => selectedKeys.contains(getCartItemKey(item)));
+  }
+
+  /// Kiểm tra có ít nhất một mặt hàng được chọn không.
+  bool get hasSelectedCartItems => selectedCartItems.isNotEmpty;
+
+  /// Chọn hoặc bỏ chọn một mặt hàng.
+  void toggleCartItemSelection(CartItemModel item, bool selected) {
+    final key = getCartItemKey(item);
+
+    if (selected) {
+      selectedCartItemKeys.add(key);
+    } else {
+      selectedCartItemKeys.remove(key);
+    }
+  }
+
+  /// Chọn tất cả hoặc bỏ chọn tất cả.
+  void toggleSelectAllCartItems(bool selected) {
+    if (selected) {
+      selectedCartItemKeys.assignAll(cartItems.map(getCartItemKey));
+    } else {
+      selectedCartItemKeys.clear();
+    }
   }
 }

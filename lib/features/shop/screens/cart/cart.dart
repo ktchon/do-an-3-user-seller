@@ -42,35 +42,63 @@ class CartItemScreen extends StatelessWidget {
           } else {
             return SingleChildScrollView(
               child: Padding(
-                padding: EdgeInsets.all(20),
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Obx(
+                      () => Row(
+                        children: [
+                          Checkbox(
+                            value: cartController.isAllCartItemsSelected,
+                            onChanged: (value) {
+                              if (value == null) return;
 
-                /// --- Danh sách sản phẩm trong giỏ hàng ---
-                child: CartItems(),
+                              cartController.toggleSelectAllCartItems(value);
+                            },
+                          ),
+                          const Text('Chọn tất cả', style: TextStyle(fontWeight: FontWeight.w500)),
+                          const Spacer(),
+                          Text(
+                            '${cartController.selectedCartItems.length}/${cartController.cartItems.length} sản phẩm',
+                            style: const TextStyle(color: Colors.grey),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    CartItems(),
+                  ],
+                ),
               ),
             );
           }
         }),
         bottomNavigationBar: Padding(
-          padding: EdgeInsets.all(20),
+          padding: const EdgeInsets.all(20),
           child: cartController.cartItems.isEmpty
               ? null
-              : ElevatedButton(
-                  onPressed: () {
-                    cartController.isBuyNow.value = false;
+              : Obx(() {
+                  final hasSelectedItems = cartController.hasSelectedCartItems;
 
-                    /// RESET COUPON
-                    CouponController.instance.appliedCoupon.value = null;
-                    CouponController.instance.discount.value = 0;
+                  final formattedTotal = TFormatter.formatVND(cartController.selectedTotalPrice);
 
-                    Get.to(() => CheckoutScreen());
-                  },
-                  child: Obx(() {
-                    final formattedTotal = TFormatter.formatVND(
-                      cartController.totalCartPrice.value,
-                    );
-                    return Text('Thanh Toán $formattedTotal');
-                  }),
-                ),
+                  return ElevatedButton(
+                    onPressed: !hasSelectedItems
+                        ? null
+                        : () {
+                            cartController.isBuyNow.value = false;
+
+                            CouponController.instance.appliedCoupon.value = null;
+                            CouponController.instance.discount.value = 0;
+
+                            Get.to(() => CheckoutScreen());
+                          },
+                    child: Text(
+                      hasSelectedItems ? 'Thanh Toán $formattedTotal' : 'Vui lòng chọn sản phẩm',
+                    ),
+                  );
+                }),
         ),
       ),
     );

@@ -26,33 +26,33 @@ class VerticalImageText extends StatelessWidget {
 
     return GestureDetector(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularImage(
-              width: 60,
-              borderRadius: 16,
-              image: image,
-              fit: BoxFit.cover, 
-              padding: 0,
-              isNetworkImage: isNetworkImage,
-              backgroundColor: backgroundColor ?? (isDark ? TColors.dark : Colors.white),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircularImage(
+            width: 44,
+            height: 44,
+            padding: 2,
+            borderRadius: 12,
+            image: image,
+            fit: BoxFit.cover,
+            isNetworkImage: isNetworkImage,
+            backgroundColor: backgroundColor ?? (isDark ? TColors.dark : Colors.white),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: 80,
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.labelMedium!
+                  .apply(color: textColor)
+                  .copyWith(fontWeight: FontWeight.bold),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+              textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: 80,
-              child: Text(
-                title,
-                style: Theme.of(context).textTheme.labelMedium!.apply(color: textColor),
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

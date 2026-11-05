@@ -59,26 +59,30 @@ class OrderController extends GetxController {
 
   /// Xử lý đặt hàng: tạo order → lưu Firestore → xóa giỏ hàng → chuyển màn hình thành công
   Future<void> processOrder(double totalAmount) async {
+    final wasBuyNow = cartController.isBuyNow.value;
+    final orderItems = cartController.currentItems.toList();
+
+    if (orderItems.isEmpty) {
+      CLoaders.errorSnackBar(
+        title: 'Không có sản phẩm',
+        message: 'Vui lòng chọn sản phẩm cần thanh toán.',
+      );
+      return;
+    }
+
     try {
-      // Mở full-screen loading
       CFullScreenLoader.openLoadingDialog(
         'Đang xử lý đơn hàng của bạn...',
         'assets/logo/Loading.json',
       );
 
-      // Lấy user ID
       final userId = AuthenticationRepository.instance.authUser?.uid;
-      if (userId == null || userId.isEmpty) {
-        CLoaders.errorSnackBar(
-          title: 'Lỗi xác thực',
-          message: 'Không tìm thấy thông tin người dùng. Vui lòng đăng nhập lại.',
-        );
-        CFullScreenLoader.stopLoading();
-        return;
-      }
-      // 2. UPDATE COUPON
-      final couponController = Get.find<CouponController>();
 
+      if (userId == null || userId.isEmpty) {
+        throw Exception('Không tìm thấy thông tin người dùng. Vui lòng đăng nhập lại.');
+      }
+
+      // Giữ nguyên cơ chế coupon hiện tại.
       if (couponController.appliedCoupon.value != null) {
         final coupon = couponController.appliedCoupon.value!;
 
@@ -87,69 +91,70 @@ class OrderController extends GetxController {
         await FirebaseFirestore.instance.runTransaction((transaction) async {
           final snapshot = await transaction.get(docRef);
 
+          if (!snapshot.exists) {
+            throw Exception('Mã giảm giá không còn tồn tại.');
+          }
+
           final data = snapshot.data() as Map<String, dynamic>;
 
-          int used = data['usedCount'];
-          int limit = data['usageLimit'];
+          final used = (data['usedCount'] as num?)?.toInt() ?? 0;
+          final limit = (data['usageLimit'] as num?)?.toInt() ?? 0;
 
           if (used >= limit) {
-            throw Exception("Mã đã hết lượt sử dụng");
+            throw Exception('Mã đã hết lượt sử dụng.');
           }
 
           transaction.update(docRef, {'usedCount': used + 1});
         });
       }
-      // Tạo model đơn hàng
+
+      final now = DateTime.now();
+
       final order = OrderModel(
-        id: UniqueKey().toString(), // hoặc dùng UID, Firestore auto ID nếu muốn
+        id: UniqueKey().toString(),
         userId: userId,
         status: OrderStatus.processing,
         totalAmount: totalAmount,
-        orderDate: DateTime.now(),
+        orderDate: now,
         paymentMethod: checkoutController.selectedPaymentMethod.value.name,
         address: addressController.selectedAddress.value,
-        deliveryDate: DateTime.now().add(const Duration(days: 3)),
-        items: cartController.isBuyNow.value
-            ? cartController.buyNowItems.toList()
-            : cartController.cartItems.toList(),
+        deliveryDate: now.add(const Duration(days: 3)),
+        items: orderItems,
         paymentNote: '',
         couponId: couponController.appliedCoupon.value?.id,
         timeline: [
-          OrderTimeline(
-            status: OrderStatus.pending.name,
-            title: "Đặt hàng thành công",
-            time: DateTime.now(),
-          ),
+          OrderTimeline(status: OrderStatus.pending.name, title: 'Đặt hàng thành công', time: now),
         ],
       );
 
-      // Lưu đơn hàng vào Firestore
+      // Tạo đơn và trừ tồn kho trong transaction.
       await orderRepository.saveOrder(order, userId);
-      // Lưu Notification
-      await NotificationRepository().createOrderNotification(
-        userId: userId,
-        orderId: order.id,
-        subtype: 'placed',
-        title: 'Đơn hàng ${order.id}',
-        body: '${order.items.first.title} đã được đặt thành công',
-        image: order.items.first.image,
-      );
-      // Xóa giỏ hàng sau khi đặt thành công
-      cartController.clearCart();
-      // Xoá phần sản phẩm mua ngay
-      cartController.isBuyNow.value = false;
-      cartController.buyNowItems.clear();
 
-      // Đóng loading
+      // Chỉ xóa sản phẩm sau khi lưu đơn thành công.
+      await cartController.completeCheckout(orderItems, wasBuyNow: wasBuyNow);
+
+      // Thông báo không được làm ảnh hưởng kết quả đặt hàng.
+      try {
+        await NotificationRepository().createOrderNotification(
+          userId: userId,
+          orderId: order.id,
+          subtype: 'placed',
+          title: 'Đơn hàng ${order.id}',
+          body: '${order.items.first.title} đã được đặt thành công',
+          image: order.items.first.image,
+        );
+      } catch (notificationError) {
+        debugPrint('Không thể tạo thông báo đơn hàng: $notificationError');
+      }
+
       CFullScreenLoader.stopLoading();
 
-      // Chuyển sang màn hình thành công
       Get.off(
         () => SuccessScreen(
           buttonAdd: true,
           onPressed: () => Get.offAll(() => NavigationMenu()),
-          titleButton: "Về trang chủ",
-          titleButton1: "Xem đơn hàng",
+          titleButton: 'Về trang chủ',
+          titleButton1: 'Xem đơn hàng',
           onPressed1: () => Get.to(() => OrderScreen()),
           width: 150,
           height: 150,
@@ -161,6 +166,7 @@ class OrderController extends GetxController {
       );
     } catch (e) {
       CFullScreenLoader.stopLoading();
+
       CLoaders.errorSnackBar(title: 'Có lỗi xảy ra!', message: e.toString());
     }
   }
@@ -303,22 +309,24 @@ class OrderController extends GetxController {
   }
 
   Future<void> createPendingOrder(double amount, String paymentNote) async {
-    final userId = AuthenticationRepository.instance.authUser!.uid;
+    final userId = AuthenticationRepository.instance.authUser?.uid;
+
+    if (userId == null || userId.isEmpty) {
+      throw Exception('Không tìm thấy thông tin người dùng.');
+    }
 
     final now = DateTime.now();
+    final orderItems = cartController.currentItems.toList();
 
-    // Lưu mapping OrderIds
-    try {
-      await FirebaseFirestore.instance.collection("OrderIds").doc(paymentNote).set({
-        'userId': userId,
-        'orderId': paymentNote,
-        'createdAt': FieldValue.serverTimestamp(),
-        'totalAmount': amount,
-      });
-      print("Mapping saved: $paymentNote");
-    } catch (e) {
-      print("Lỗi lưu mapping: $e");
+    if (orderItems.isEmpty) {
+      throw Exception('Không có sản phẩm để tạo đơn hàng.');
     }
+
+    if (addressController.selectedAddress.value.id.isEmpty) {
+      throw Exception('Vui lòng chọn địa chỉ giao hàng.');
+    }
+
+    final wasBuyNow = cartController.isBuyNow.value;
 
     final order = OrderModel(
       id: paymentNote,
@@ -326,94 +334,153 @@ class OrderController extends GetxController {
       status: OrderStatus.pending,
       totalAmount: amount,
       orderDate: now,
-      paymentMethod: "bank_transfer",
+      paymentMethod: 'bank_transfer',
       paymentNote: paymentNote,
       address: addressController.selectedAddress.value,
       deliveryDate: now.add(const Duration(days: 3)),
-      items: cartController.isBuyNow.value
-          ? cartController.buyNowItems.toList()
-          : cartController.cartItems.toList(),
+      items: orderItems,
+      couponId: couponController.appliedCoupon.value?.id,
+      timeline: [
+        OrderTimeline(status: OrderStatus.pending.name, title: 'Chờ thanh toán', time: now),
+      ],
     );
 
+    // Lưu đơn trước.
     await orderRepository.saveOrder(order, userId);
+
+    // Lưu mapping sau khi đơn được tạo thành công.
+    await FirebaseFirestore.instance.collection('OrderIds').doc(paymentNote).set({
+      'userId': userId,
+      'orderId': paymentNote,
+      'createdAt': FieldValue.serverTimestamp(),
+      'totalAmount': amount,
+    });
+
+    // Không xóa Cart ở đây.
+    // Chỉ xóa khi đơn được xác nhận paid.
   }
 
   Future<void> cancelPendingOrder(String paymentNote) async {
     final userId = AuthenticationRepository.instance.authUser?.uid;
-    if (userId == null) return;
+
+    if (userId == null || userId.isEmpty) {
+      throw Exception('Không tìm thấy người dùng.');
+    }
 
     final db = FirebaseFirestore.instance;
 
-    try {
-      await db.runTransaction((transaction) async {
-        final orderRef = db.collection("Users").doc(userId).collection("Orders").doc(paymentNote);
+    await db.runTransaction((transaction) async {
+      final orderRef = db.collection('Users').doc(userId).collection('Orders').doc(paymentNote);
 
-        final orderSnap = await transaction.get(orderRef);
+      final orderSnap = await transaction.get(orderRef);
 
-        if (!orderSnap.exists) return;
+      if (!orderSnap.exists) {
+        return;
+      }
 
-        final orderData = orderSnap.data();
-        if (orderData == null) return;
+      final orderData = orderSnap.data();
 
-        final List items = orderData['items'] ?? [];
+      if (orderData == null) {
+        throw Exception('Dữ liệu đơn hàng không hợp lệ.');
+      }
 
-        /// HOÀN STOCK + SOLD
-        for (final item in items) {
-          final productId = item['productId'];
-          final variationId = item['variationId'];
-          final quantity = item['quantity'];
+      final status = (orderData['status'] ?? '').toString().toLowerCase();
 
-          final productRef = db.collection('Products').doc(productId);
-          final productSnap = await transaction.get(productRef);
+      // Chỉ được hoàn tồn kho khi đơn vẫn đang chờ thanh toán.
+      if (status != 'pending') {
+        throw Exception('Đơn hàng không còn ở trạng thái chờ thanh toán.');
+      }
 
-          if (!productSnap.exists) continue;
+      final List items = orderData['items'] ?? [];
 
-          final productData = productSnap.data();
-          if (productData == null) continue;
+      // Đọc toàn bộ sản phẩm trước khi ghi.
+      final productSnapshots = <DocumentSnapshot>[];
 
-          final productType = productData['ProductType'] ?? 'ProductType.single';
+      for (final item in items) {
+        final productId = item['productId']?.toString();
 
-          /// ===== PRODUCT SINGLE =====
-          if (productType == 'ProductType.single') {
-            transaction.update(productRef, {
-              'Stock': FieldValue.increment(quantity),
-              'Sold': FieldValue.increment(-quantity),
-            });
-          }
-          /// ===== PRODUCT VARIATION =====
-          else {
-            if (variationId == null || variationId == '') continue;
-
-            final variations = List<Map<String, dynamic>>.from(
-              productData['ProductVariations'] ?? [],
-            );
-
-            final index = variations.indexWhere((v) => v['Id'] == variationId);
-            if (index == -1) continue;
-
-            final variation = variations[index];
-
-            variations[index] = {
-              ...variation,
-              'Stock': (variation['Stock'] ?? 0) + quantity,
-              'Sold': (variation['Sold'] ?? 0) - quantity,
-            };
-            transaction.update(productRef, {
-              'ProductVariations': variations,
-              'Sold': FieldValue.increment(-quantity),
-            });
-          }
+        if (productId == null || productId.isEmpty) {
+          throw Exception('Thông tin sản phẩm trong đơn không hợp lệ.');
         }
 
-        /// 🔥 XOÁ ORDER
-        transaction.delete(orderRef);
-      });
+        final productRef = db.collection('Products').doc(productId);
+        final productSnap = await transaction.get(productRef);
 
-      /// update UI
-      userOrders.removeWhere((o) => o.id == paymentNote);
-      userOrders.refresh();
-    } catch (e) {
-      CLoaders.errorSnackBar(title: "Lỗi", message: e.toString());
-    }
+        productSnapshots.add(productSnap);
+      }
+
+      // Hoàn tồn kho và số lượng đã bán.
+      for (int i = 0; i < items.length; i++) {
+        final item = items[i];
+        final productSnap = productSnapshots[i];
+
+        if (!productSnap.exists) continue;
+
+        final productData = productSnap.data() as Map<String, dynamic>;
+
+        final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
+
+        if (quantity <= 0) continue;
+
+        final variationId = item['variationId']?.toString() ?? '';
+
+        final stockKey = productData.containsKey('stock') ? 'stock' : 'Stock';
+
+        final soldKey = productData.containsKey('sold') ? 'sold' : 'Sold';
+
+        final rawProductType =
+            (productData['productType'] ?? productData['ProductType'] ?? 'single').toString();
+
+        final productType = rawProductType.replaceFirst('ProductType.', '').toLowerCase();
+
+        if (productType != 'variable' || variationId.isEmpty) {
+          transaction.update(productSnap.reference, {
+            stockKey: FieldValue.increment(quantity),
+            soldKey: FieldValue.increment(-quantity),
+          });
+        } else {
+          final variationsKey = productData.containsKey('productVariations')
+              ? 'productVariations'
+              : 'ProductVariations';
+
+          final variations = List<Map<String, dynamic>>.from(productData[variationsKey] ?? []);
+
+          final index = variations.indexWhere((variation) {
+            final id = (variation['Id'] ?? variation['id'] ?? '').toString();
+            return id == variationId;
+          });
+
+          if (index == -1) {
+            throw Exception('Không tìm thấy biến thể khi hoàn tồn kho.');
+          }
+
+          final variation = variations[index];
+
+          final variationStockKey = variation.containsKey('stock') ? 'stock' : 'Stock';
+
+          final variationSoldKey = variation.containsKey('sold') ? 'sold' : 'Sold';
+
+          variations[index] = {
+            ...variation,
+            variationStockKey: FieldValue.increment(quantity),
+            variationSoldKey: FieldValue.increment(-quantity),
+          };
+
+          transaction.update(productSnap.reference, {
+            variationsKey: variations,
+            soldKey: FieldValue.increment(-quantity),
+          });
+        }
+      }
+
+      // Xóa đơn sau khi hoàn tồn kho.
+      transaction.delete(orderRef);
+    });
+
+    // Xóa mapping sau khi transaction thành công.
+    await db.collection('OrderIds').doc(paymentNote).delete();
+
+    userOrders.removeWhere((order) => order.id == paymentNote);
+    userOrders.refresh();
   }
 }

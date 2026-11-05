@@ -35,23 +35,19 @@ class AllProductsScreen extends StatelessWidget {
           child: FutureBuilder(
             future: futureMethod ?? controller.fetchProductsByQuery(query),
             builder: (context, snapshot) {
-              // Kiểm tra trạng thái của snapshot trong FutureBuilder
-              const loader = CVerticalProductShimmer();
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return loader; // Đang tải → hiển thị shimmer loading
-              }
-
-              if (!snapshot.hasData || snapshot.data == null || snapshot.data!.isEmpty) {
-                return const Center(child: Text('Không tìm thấy dữ liệu!'));
+                return const CVerticalProductShimmer();
               }
 
               if (snapshot.hasError) {
-                return const Center(child: Text('Có lỗi xảy ra.'));
+                return Center(child: Text('Lỗi tải sản phẩm: ${snapshot.error}'));
               }
 
-              // Sản phẩm đã được tải thành công!
-              final products = snapshot.data!;
+              if (!snapshot.hasData || snapshot.data!.isEmpty) {
+                return const Center(child: Text('Không tìm thấy dữ liệu!'));
+              }
 
+              final products = snapshot.data!;
               return SortableProducts(products: products);
             },
           ),

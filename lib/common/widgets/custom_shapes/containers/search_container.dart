@@ -7,7 +7,7 @@ class SearchContainer extends StatelessWidget {
   const SearchContainer({
     super.key,
     required this.text,
-    this.icon = Iconsax.search_status_1_copy,
+    this.icon = Iconsax.search_normal_1_copy,
     this.onTap,
   });
 
@@ -19,32 +19,30 @@ class SearchContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = THelperFunctions.isDarkMode(context);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
-          decoration: BoxDecoration(
-            color: dark ? TColors.dark : TColors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: TColors.grey),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, color: TColors.darkerGrey),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  text,
-                  style: Theme.of(context).textTheme.bodySmall,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        height: 38,
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
+        decoration: BoxDecoration(
+          color: dark ? TColors.dark : TColors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: TColors.grey),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: TColors.darkerGrey),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                style: Theme.of(context).textTheme.bodySmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

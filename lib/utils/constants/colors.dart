@@ -7,8 +7,16 @@ class TColors {
   static const Color secondary = Color(0xFF272727);
   static const Color secondaryLight = Color(0xC9346DAE);
   static const Color primaryBackground = Color(0xFFCCFBF1); // Primary Color Background
-  static const Color secondaryBackground = Color(0xFFFFE4E6); // Secondary Color Background
+  static const Color secondaryBackground = Color(0xFFF7F8FA); // Secondary Color Background
   static const Color accent = Color(0xFF001BFF);
+
+  // Seller primary color
+  static const Color primarySeller = Color(0xFFEE4D2D);
+  static const Color primaryBackgroundSeller = Color(0xFFFFFFFF);
+  static const Color secondaryBackgroundSeller = Color(0xFFF7F8FA);
+  static const Color borderColor = Color(0xFFF7F8FA);
+  static const Color borderTextFieldColor = Color(0xFFD1D5DB);
+  static const Color chipColor = Color(0xFFF4F4F4);
 
   // Dashboard Specific Colors
   static const Color dashboardAppbarBackground = Color(0xFF4b68ff);

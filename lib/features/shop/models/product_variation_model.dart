@@ -40,19 +40,30 @@ class ProductVariationModel {
     if (data.isEmpty) return ProductVariationModel.empty();
 
     return ProductVariationModel(
-      id: data['Id'] ?? '',
-      sku: data['SKU'] ?? '',
-      image: data['Image'] ?? '',
-      description: data['Description'],
-      price: double.tryParse((data['Price'] ?? 0.0).toString()) ?? 0.0,
-      salePrice: double.tryParse((data['SalePrice'] ?? 0.0).toString()) ?? 0.0,
-      stock: (data['Stock'] is int)
-          ? data['Stock']
-          : int.tryParse((data['Stock'] ?? 0).toString()) ?? 0,
-      attributeValues: data['AttributeValues'] != null
-          ? Map<String, String>.from(data['AttributeValues'])
-          : {},
+      id: (data['Id'] ?? data['id'] ?? '').toString(),
+      sku: (data['SKU'] ?? data['sku'] ?? '').toString(),
+      image: (data['Image'] ?? data['image'] ?? '').toString(),
+      description: (data['Description'] ?? data['description'])?.toString(),
+      price: _toDouble(data['Price'] ?? data['price']),
+      salePrice: _toDouble(data['SalePrice'] ?? data['salePrice']),
+      stock: _toInt(data['Stock'] ?? data['stock']),
+      attributeValues: _toStringMap(data['AttributeValues'] ?? data['attributeValues']),
     );
+  }
+
+  static double _toDouble(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '') ?? 0.0;
+  }
+
+  static int _toInt(dynamic value) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
+  static Map<String, String> _toStringMap(dynamic value) {
+    if (value is! Map) return {};
+    return value.map((key, item) => MapEntry(key.toString(), item?.toString() ?? ''));
   }
 
   /// Create Empty func for clean code

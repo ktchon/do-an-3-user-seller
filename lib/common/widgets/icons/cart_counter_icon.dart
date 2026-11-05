@@ -16,22 +16,18 @@ class CartCounterIcon extends StatelessWidget {
     return Stack(
       children: [
         IconButton(
+          padding: EdgeInsets.all(0),
           onPressed: onPressed,
           icon: Image.asset(
             'assets/logo/icon-cart.png',
-            width: 32,
-            height: 32,
-            color: colorCart ? Colors.white: Colors.green,
+            width: 26,
+            height: 26,
+            color: colorCart ? Colors.white : Colors.green,
           ),
-          //Icon(
-          //   Icons.shopping_cart_outlined,
-          //   color: colorCart ? Colors.green : Colors.white,
-          //   size: 28,
-          // ),
         ),
         Positioned(
           right: 3,
-          top: 5,
+          top: 7,
           child: Container(
             height: 16,
             width: 16,

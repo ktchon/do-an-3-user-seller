@@ -16,18 +16,19 @@ class OrderCounterIcon extends StatelessWidget {
       () => Stack(
         children: [
           IconButton(
+            padding: EdgeInsets.all(0),
             onPressed: onPressed,
             icon: Image.asset(
               'assets/logo/order-logo.png',
-              width: 26,
-              height: 26,
+              width: 22,
+              height: 22,
               color: Colors.white,
             ),
           ),
           if (controller.noOfOrderItems.value > 0)
             Positioned(
               right: 8,
-              top: 5,
+              top: 7,
               child: Container(
                 height: 8,
                 width: 8,

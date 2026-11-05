@@ -9,15 +9,22 @@ import 'package:shop_app/common/widgets/text/section_heading.dart';
 import 'package:shop_app/data/repositories/authentication/authentication_repository.dart';
 import 'package:shop_app/features/personalization/screens/address/address.dart';
 import 'package:shop_app/features/personalization/screens/settings/test_upload/test_upload.dart';
+import 'package:shop_app/features/seller/controllers/seller_registration_controller.dart';
+import 'package:shop_app/features/seller/navigation_menu_seller.dart';
+import 'package:shop_app/features/seller/screens/registration/seller_registration_screen.dart';
 import 'package:shop_app/features/shop/screens/cart/cart.dart';
 import 'package:shop_app/features/shop/screens/order/order.dart';
 import 'package:shop_app/features/shop/screens/product_reviews/full_user_review_screen.dart';
+import 'package:shop_app/utils/constants/colors.dart';
 
 class SettingScreen extends StatelessWidget {
   const SettingScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final sellerController = Get.isRegistered<SellerRegistrationController>()
+        ? Get.find<SellerRegistrationController>()
+        : Get.put(SellerRegistrationController());
     return SingleChildScrollView(
       child: Column(
         children: [
@@ -31,6 +38,63 @@ class SettingScreen extends StatelessWidget {
                     'Tài khoản',
                     style: Theme.of(context).textTheme.headlineMedium!.apply(color: Colors.white),
                   ),
+                  actions: [
+                    Obx(() {
+                      final application = sellerController.application.value;
+
+                      final label = sellerController.isLoading.value
+                          ? 'Đang tải...'
+                          : application?.isApproved == true
+                          ? 'Cửa hàng của tôi'
+                          : application?.isPending == true
+                          ? 'Hồ sơ bán hàng'
+                          : application?.isRejected == true
+                          ? 'Cập nhật hồ sơ'
+                          : 'Bắt đầu bán hàng';
+
+                      return Center(
+                        // Đảm bảo nút không bị kéo giãn theo chiều dọc của Appbar
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: TColors.primarySeller,
+                            foregroundColor: Colors.white,
+                            disabledBackgroundColor: Colors.grey.shade400,
+                            elevation: 4,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ), // Thu nhỏ padding để nút gọn
+                            minimumSize: Size.zero, // Cho phép nút co lại tự nhiên theo nội dung
+                            tapTargetSize: MaterialTapTargetSize
+                                .shrinkWrap, // Loại bỏ vùng chạm dư thừa mặc định của Flutter
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                            side: const BorderSide(color: TColors.primarySeller),
+                          ),
+                          onPressed: sellerController.isLoading.value
+                              ? null
+                              : () {
+                                  final application = sellerController.application.value;
+
+                                  if (application?.isApproved == true &&
+                                      application?.welcomeSeen == true) {
+                                    Get.to(() => const NavigationMenuSeller());
+                                  } else {
+                                    Get.to(() => const SellerRegistrationScreen());
+                                  }
+                                },
+                          icon: const Icon(Iconsax.shop_copy, size: 16, color: Colors.white),
+                          label: Text(
+                            label,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
                 ),
                 // list title
                 UserProfileTile(),

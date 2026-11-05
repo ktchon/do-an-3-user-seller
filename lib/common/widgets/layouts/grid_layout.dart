@@ -21,8 +21,8 @@ class GridLayout extends StatelessWidget {
       physics: NeverScrollableScrollPhysics(),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
-        mainAxisSpacing: 16,
-        crossAxisSpacing: 16,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 8,
         mainAxisExtent: mainAxisExtent,
       ),
       itemBuilder: itemBuilder,

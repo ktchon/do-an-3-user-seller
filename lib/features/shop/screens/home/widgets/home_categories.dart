@@ -26,7 +26,7 @@ class HomeCategories extends StatelessWidget {
       }
 
       return SizedBox(
-        height: 80,
+        height: 70,
         child: ListView.builder(
           shrinkWrap: true,
           itemCount: controllerCategory.featuredCategories.length,

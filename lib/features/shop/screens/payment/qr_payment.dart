@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get_core/src/get_main.dart';
@@ -9,23 +10,35 @@ import 'package:shop_app/data/repositories/authentication/authentication_reposit
 import 'package:shop_app/features/authentication/screens/login/login.dart';
 import 'package:shop_app/features/shop/controllers/order_controller.dart';
 import 'package:shop_app/features/shop/controllers/products/cart_conntroller.dart';
+import 'package:shop_app/features/shop/models/cart_item_model.dart';
 import 'package:shop_app/features/shop/screens/order/order.dart';
 import 'package:shop_app/navigation_menu.dart';
 import 'package:shop_app/utils/constants/colors.dart';
 
 class QRPaymentScreen extends StatefulWidget {
   final double amount;
+
   const QRPaymentScreen({super.key, required this.amount});
+
   @override
   State<QRPaymentScreen> createState() => _QRPaymentScreenState();
 }
 
 class _QRPaymentScreenState extends State<QRPaymentScreen> {
   late String paymentNote;
+
   StreamSubscription? orderListener;
   Timer? countdownTimer;
+
   Duration remainingTime = const Duration(minutes: 1);
+
   bool isExpired = false;
+  bool isCreatingOrder = true;
+  bool isOrderCreated = false;
+  bool isFinishing = false;
+
+  late final bool wasBuyNow;
+  late final List<CartItemModel> purchasedItems;
 
   @override
   void initState() {
@@ -33,56 +46,118 @@ class _QRPaymentScreenState extends State<QRPaymentScreen> {
 
     paymentNote = "ORDER${DateTime.now().millisecondsSinceEpoch}";
 
-    /// tạo order pending
-    Future.microtask(() async {
+    // Chụp lại danh sách sản phẩm tại thời điểm bắt đầu thanh toán.
+    final cartController = CartController.instance;
+
+    wasBuyNow = cartController.isBuyNow.value;
+    purchasedItems = cartController.currentItems.toList();
+
+    _initializePayment();
+  }
+
+  Future<void> _initializePayment() async {
+    try {
+      if (purchasedItems.isEmpty) {
+        throw Exception('Không có sản phẩm để thanh toán.');
+      }
+
       await OrderController.instance.createPendingOrder(widget.amount, paymentNote);
 
-      // Bắt đầu đếm ngược 10 phút
-      startCountdown();
+      if (!mounted) return;
 
-      /// bắt đầu lắng nghe trạng thái thanh toán
+      isOrderCreated = true;
+      isCreatingOrder = false;
+
+      setState(() {});
+
+      startCountdown();
       listenPaymentStatus();
-    });
+    } catch (e) {
+      if (!mounted) return;
+
+      isCreatingOrder = false;
+
+      setState(() {});
+
+      Get.snackbar(
+        'Không thể tạo đơn hàng',
+        e.toString(),
+        snackPosition: SnackPosition.TOP,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+        duration: const Duration(seconds: 5),
+      );
+
+      Get.back();
+    }
   }
 
   void startCountdown() {
     countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      setState(() {
-        if (remainingTime.inSeconds <= 0) {
-          timer.cancel();
+      if (!mounted || isFinishing) {
+        timer.cancel();
+        return;
+      }
+
+      if (remainingTime.inSeconds <= 0) {
+        timer.cancel();
+
+        setState(() {
           isExpired = true;
-          handleExpiration();
-        } else {
+        });
+
+        handleExpiration();
+      } else {
+        setState(() {
           remainingTime = remainingTime - const Duration(seconds: 1);
-        }
-      });
+        });
+      }
     });
   }
 
-  void handleExpiration() async {
-    // Huỷ đơn hàng nếu hết hạn
-    await OrderController.instance.cancelPendingOrder(paymentNote);
+  Future<void> handleExpiration() async {
+    if (isFinishing || !isOrderCreated) return;
 
-    // Thông báo cho người dùng
-    Get.snackbar(
-      "Hết thời gian thanh toán",
-      "Đơn hàng đã được huỷ vì bạn chưa thanh toán trong 10 phút.",
-      snackPosition: SnackPosition.TOP,
-      backgroundColor: Colors.red,
-      colorText: Colors.white,
-      duration: const Duration(seconds: 5),
-    );
+    isFinishing = true;
 
-    // Quay lại màn hình trước hoặc giỏ hàng
-    Get.back();
+    try {
+      await OrderController.instance.cancelPendingOrder(paymentNote);
+
+      if (!mounted) return;
+
+      Get.snackbar(
+        "Hết thời gian thanh toán",
+        "Đơn hàng đã được huỷ vì bạn chưa thanh toán.",
+        snackPosition: SnackPosition.TOP,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+        duration: const Duration(seconds: 5),
+      );
+
+      Get.back();
+    } catch (e) {
+      isFinishing = false;
+
+      if (!mounted) return;
+
+      Get.snackbar(
+        'Không thể huỷ đơn hàng',
+        e.toString(),
+        snackPosition: SnackPosition.TOP,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+    }
   }
 
   void listenPaymentStatus() {
     final authUser = AuthenticationRepository.instance.authUser;
+
     if (authUser == null) {
-      print("Auth user null, không lắng nghe status");
+      debugPrint("Auth user null, không lắng nghe status");
       return;
     }
+
     final userId = authUser.uid;
 
     orderListener = FirebaseFirestore.instance
@@ -91,45 +166,59 @@ class _QRPaymentScreenState extends State<QRPaymentScreen> {
         .collection("Orders")
         .doc(paymentNote)
         .snapshots()
-        .listen((doc) {
-          if (!doc.exists || doc.data() == null) return;
+        .listen(
+          (doc) async {
+            if (!doc.exists || doc.data() == null) return;
 
-          final data = doc.data()!;
+            final data = doc.data()!;
+            final status = (data['status'] ?? '').toString().toLowerCase();
 
-          if (data['status'] == "paid") {
-            orderListener?.cancel();
-            //Xóa toàn bộ giỏ hàng
-            final cartController = CartController.instance;
-            cartController.clearCart();
+            if (status == "paid") {
+              if (isFinishing) return;
 
-            // Check lại authUser trước khi navigate
-            if (AuthenticationRepository.instance.authUser == null) {
-              Get.offAll(() => LoginScreen()); // hoặc màn hình login
-              return;
+              isFinishing = true;
+
+              await orderListener?.cancel();
+              countdownTimer?.cancel();
+
+              // Chỉ xóa sản phẩm thực sự đã thanh toán.
+              await CartController.instance.completeCheckout(purchasedItems, wasBuyNow: wasBuyNow);
+
+              if (!mounted) return;
+
+              if (AuthenticationRepository.instance.authUser == null) {
+                Get.offAll(() => LoginScreen());
+                return;
+              }
+
+              Get.off(
+                () => SuccessScreen(
+                  buttonAdd: true,
+                  onPressed: () => Get.offAll(() => NavigationMenu()),
+                  titleButton: "Về trang chủ",
+                  titleButton1: "Xem đơn hàng",
+                  onPressed1: () => Get.to(() => OrderScreen()),
+                  width: 150,
+                  height: 150,
+                  title: "Thanh toán thành công",
+                  subTitle: "Đơn hàng của bạn đã được xác nhận",
+                  animationJson: 'assets/logo/Success.json',
+                  check: false,
+                ),
+              );
             }
-            Get.off(
-              () => SuccessScreen(
-                buttonAdd: true,
-                onPressed: () => Get.offAll(() => NavigationMenu()),
-                titleButton: "Về trang chủ",
-                titleButton1: "Xem đơn hàng",
-                onPressed1: () => Get.to(() => OrderScreen()),
-                width: 150,
-                height: 150,
-                title: "Thanh toán thành công",
-                subTitle: "Đơn hàng của bạn đã được xác nhận",
-                animationJson: 'assets/logo/Success.json',
-                check: false,
-              ),
-            );
-          }
-        });
+          },
+          onError: (error) {
+            debugPrint('Lỗi theo dõi thanh toán: $error');
+          },
+        );
   }
 
   @override
   void dispose() {
     countdownTimer?.cancel();
     orderListener?.cancel();
+
     super.dispose();
   }
 
@@ -159,23 +248,30 @@ class _QRPaymentScreenState extends State<QRPaymentScreen> {
         child: Column(
           children: [
             const SizedBox(height: 10),
-            if (!isExpired) Image.network(qrUrl, height: 500, width: 500),
 
-            if (!isExpired) const SizedBox(height: 5),
+            if (isCreatingOrder) const CircularProgressIndicator(),
 
-            if (!isExpired) const Text("Nội dung chuyển khoản:"),
+            if (!isExpired && !isCreatingOrder && isOrderCreated)
+              Image.network(qrUrl, height: 500, width: 500),
 
-            if (!isExpired)
+            if (!isExpired && !isCreatingOrder && isOrderCreated) const SizedBox(height: 5),
+
+            if (!isExpired && !isCreatingOrder && isOrderCreated)
+              const Text("Nội dung chuyển khoản:"),
+
+            if (!isExpired && !isCreatingOrder && isOrderCreated)
               SelectableText(paymentNote, style: const TextStyle(fontWeight: FontWeight.bold)),
 
             const SizedBox(height: 20),
 
-            // Đếm ngược
-            if (!isExpired)
+            // Đếm ngược.
+            if (!isExpired && isOrderCreated)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: Text(
-                  "Thời gian còn lại: ${remainingTime.inMinutes}:${(remainingTime.inSeconds % 60).toString().padLeft(2, '0')}",
+                  "Thời gian còn lại: "
+                  "${remainingTime.inMinutes}:"
+                  "${(remainingTime.inSeconds % 60).toString().padLeft(2, '0')}",
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
@@ -185,33 +281,53 @@ class _QRPaymentScreenState extends State<QRPaymentScreen> {
               ),
 
             if (isExpired)
-              Center(
-                child: const Text(
+              const Center(
+                child: Text(
                   "Đơn hàng đã hết hạn!",
                   style: TextStyle(fontSize: 20, color: Colors.red, fontWeight: FontWeight.bold),
                 ),
               ),
-            Center(
-              child: const Text(
+
+            const Center(
+              child: Text(
                 "Vui lòng tạo đơn hàng mới để mua hàng.",
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
               ),
             ),
+
             const SizedBox(height: 20),
-            if (!isExpired)
+
+            if (!isExpired && isOrderCreated)
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
-                  onPressed: () async {
-                    // Hủy lắng nghe status
-                    orderListener?.cancel();
+                  onPressed: isFinishing
+                      ? null
+                      : () async {
+                          isFinishing = true;
 
-                    // Gọi hàm cancelPendingOrder từ OrderController
-                    await OrderController.instance.cancelPendingOrder(paymentNote);
+                          await orderListener?.cancel();
 
-                    // Quay lại màn hình trước
-                    Get.back();
-                  },
+                          try {
+                            await OrderController.instance.cancelPendingOrder(paymentNote);
+
+                            if (!mounted) return;
+
+                            Get.back();
+                          } catch (e) {
+                            isFinishing = false;
+
+                            if (!mounted) return;
+
+                            Get.snackbar(
+                              'Không thể huỷ thanh toán',
+                              e.toString(),
+                              snackPosition: SnackPosition.TOP,
+                              backgroundColor: Colors.red,
+                              colorText: Colors.white,
+                            );
+                          }
+                        },
                   child: const Text("Huỷ thanh toán", style: TextStyle(color: Colors.red)),
                 ),
               ),

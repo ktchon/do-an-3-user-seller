@@ -4,19 +4,14 @@ import 'package:get/get_instance/get_instance.dart';
 import 'package:get/get_navigation/src/extension_navigation.dart';
 import 'package:get/get_state_manager/get_state_manager.dart';
 import 'package:shop_app/common/widgets/custom_shapes/containers/primary_header_container.dart';
-import 'package:shop_app/common/widgets/custom_shapes/containers/search_container.dart';
 import 'package:shop_app/common/widgets/layouts/grid_layout.dart';
 import 'package:shop_app/common/widgets/products/product_card_vartical.dart';
 import 'package:shop_app/common/widgets/shimmer/vertical_product_shimmer.dart';
-import 'package:shop_app/common/widgets/text/section_heading.dart';
-import 'package:shop_app/features/shop/controllers/home_controller.dart';
 import 'package:shop_app/features/shop/controllers/products/product_controller.dart';
-import 'package:shop_app/features/shop/controllers/search/search_controller.dart';
-import 'package:shop_app/features/shop/screens/all_products/all_products.dart';
 import 'package:shop_app/features/shop/screens/home/widgets/home_appbar.dart';
 import 'package:shop_app/features/shop/screens/home/widgets/home_categories.dart';
 import 'package:shop_app/features/shop/screens/home/widgets/promo_slider.dart';
-import 'package:shop_app/features/shop/screens/search/search_page.dart';
+import 'package:shop_app/utils/constants/colors.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -24,106 +19,61 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = Get.put(ProductController());
-    final cSearch = Get.put(CSearchController());
-    final searchController = Get.put(HomeController());
     return Scaffold(
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            PrimaryHeaderContainer(
-              child: Column(
-                children: [
-                  // Appbar
-                  HomeAppbar(),
-                  SizedBox(height: 16),
-                  // Thanh tìm kiếm
-                  GestureDetector(
-                    onTap: () => Get.to(() => const SearchPage()),
-                    child: Obx(() {
-                      return AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 400),
-                        transitionBuilder: (Widget child, Animation<double> animation) {
-                          return FadeTransition(
-                            opacity: animation,
-                            child: SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(0.0, 0.3),
-                                end: Offset.zero,
-                              ).animate(animation),
-                              child: child,
-                            ),
-                          );
-                        },
-                        child: SearchContainer(
-                          key: ValueKey(searchController.hintText.value),
-                          text: searchController.hintText.value,
-                        ),
-                      );
-                    }),
-                  ),
-                  SizedBox(height: 16),
-                  // Danh mục
-                  Padding(
-                    padding: EdgeInsets.only(left: 20),
-                    child: Column(
-                      children: [
-                        //heading
-                        SectionHeading(
-                          textTitle: 'Danh mục',
-                          style: true,
-                          textColor: Colors.white,
-                          showActionButton: false,
-                        ),
-                        SizedBox(height: 10),
-                        // Danh mục
-                        HomeCategories(),
-                        SizedBox(height: 30),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 12, right: 28, left: 28, bottom: 28),
-              child: Column(
-                children: [
-                  // banner
-                  PromoSlider(),
-                  SizedBox(height: 20),
-                  SectionHeading(
-                    textTitle: 'Sản phẩm nổi bật',
-                    showActionButton: true,
-                    onPressed: () => Get.to(
-                      () => AllProductsScreen(
-                        title: 'Tất cả sản phẩm',
-                        futureMethod: controller.getAllFeaturedProducts(),
+      backgroundColor: TColors.secondaryBackground,
+      appBar: const HomeAppbar(),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          // Gọi hàm tải lại dữ liệu trong controller của bạn (ví dụ: fetchProducts hoặc loadProducts)
+          await controller.fetchProducts();
+        },
+        child: SingleChildScrollView(
+          physics:
+              const AlwaysScrollableScrollPhysics(), // Quan trọng: Giúp kéo được ngay cả khi màn hình ngắn
+          child: Column(
+            children: [
+              PrimaryHeaderContainer(
+                child: Column(
+                  children: [
+                    SizedBox(height: 8),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [HomeCategories(), SizedBox(height: 30)],
                       ),
                     ),
-                  ),
-                  SizedBox(height: 20),
-                  // ProductsCard
-                  Obx(() {
-                    if (controller.isLoading.value) return CVerticalProductShimmer();
-
-                    if (controller.featuredProducts.isEmpty) {
-                      return Center(
-                        child: Text(
-                          'Không tìm thấy dữ liệu',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      );
-                    }
-                    return GridLayout(
-                      itemCount: controller.featuredProducts.length,
-                      itemBuilder: (_, index) =>
-                          ProductCardVartical(product: controller.featuredProducts[index]),
-                    );
-                  }),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+              Padding(
+                padding: EdgeInsets.only(right: 12, left: 12, bottom: 12),
+                child: Column(
+                  children: [
+                    PromoSlider(),
+                    SizedBox(height: 20),
+                    Obx(() {
+                      if (controller.isLoading.value) return CVerticalProductShimmer();
+
+                      if (controller.products.isEmpty) {
+                        return Center(
+                          child: Text(
+                            'Không tìm thấy dữ liệu',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        );
+                      }
+                      return GridLayout(
+                        itemCount: controller.products.length,
+                        itemBuilder: (_, index) =>
+                            ProductCardVartical(product: controller.products[index]),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

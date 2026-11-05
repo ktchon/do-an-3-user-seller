@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:shop_app/features/shop/models/product_model.dart';
+import 'package:shop_app/features/shop/models/product_variation_model.dart';
 import 'package:shop_app/utils/helpers/emulator_helper.dart';
 
 class ImagesController extends GetxController {
@@ -9,60 +10,79 @@ class ImagesController extends GetxController {
 
   final RxString selectedProductImage = ''.obs;
 
-  // Reset hoàn toàn controller
+  String? _loadedProductId;
+
+  /// Reset ảnh đang chọn.
   void reset() {
     selectedProductImage.value = '';
+    _loadedProductId = null;
   }
 
-  // Load ảnh cho sản phẩm mới
+  /// Khởi tạo gallery một lần cho mỗi sản phẩm.
+  ///
+  /// ProductImageSilder có thể gọi hàm này sau nhiều lần build,
+  /// nhưng không được ghi đè ảnh biến thể mà khách hàng đã chọn.
   void loadProductImages(ProductModel product) {
-    reset(); // Reset trước
+    if (_loadedProductId == product.id) return;
 
-    final Set<String> imageSet = {};
+    _loadedProductId = product.id;
+    selectProductFallbackImage(product);
+  }
 
-    // Thumbnail
-    if (product.thumbnail != null && product.thumbnail!.isNotEmpty) {
-      imageSet.add(product.thumbnail!);
-      selectedProductImage.value = product.thumbnail!;
+  /// Ảnh fallback khi chưa chọn biến thể hoặc biến thể không có ảnh.
+  void selectProductFallbackImage(ProductModel product) {
+    if (product.thumbnail.trim().isNotEmpty) {
+      selectedProductImage.value = product.thumbnail;
+      return;
     }
 
-    // Images array
-    if (product.images != null && product.images!.isNotEmpty) {
-      imageSet.addAll(product.images!);
-    }
+    final firstImage = product.images.where((image) => image.trim().isNotEmpty).firstOrNull;
 
-    // Variations
-    if (product.productVariations != null) {
-      for (var variation in product.productVariations!) {
-        if (variation.image != null && variation.image!.isNotEmpty) {
-          imageSet.add(variation.image!);
-        }
-      }
-    }
+    selectedProductImage.value = firstImage ?? '';
+  }
 
-    // Nếu chưa có ảnh nào, lấy cái đầu tiên
-    if (selectedProductImage.value.isEmpty && imageSet.isNotEmpty) {
-      selectedProductImage.value = imageSet.first;
+  /// Chọn ảnh theo biến thể.
+  /// Nếu biến thể không có ảnh riêng, dùng ảnh sản phẩm.
+  void selectVariationImage(ProductModel product, ProductVariationModel variation) {
+    final variationImage = variation.image.trim();
+
+    if (variationImage.isNotEmpty) {
+      selectedProductImage.value = variationImage;
+    } else {
+      selectProductFallbackImage(product);
     }
   }
 
+  /// Lấy danh sách ảnh gallery, loại bỏ URL rỗng và trùng lặp.
   List<String> getAllProductImages(ProductModel product) {
-    final Set<String> imageSet = {};
+    final imageSet = <String>{};
 
-    if (product.thumbnail != null) imageSet.add(product.thumbnail!);
-    if (product.images != null) imageSet.addAll(product.images!);
+    void addImage(String? image) {
+      final value = image?.trim() ?? '';
 
-    if (product.productVariations != null) {
-      for (var v in product.productVariations!) {
-        if (v.image != null) imageSet.add(v.image!);
+      if (value.isNotEmpty) {
+        imageSet.add(value);
       }
+    }
+
+    addImage(product.thumbnail);
+
+    for (final image in product.images) {
+      addImage(image);
+    }
+
+    for (final variation in product.productVariations ?? []) {
+      addImage(variation.image);
     }
 
     return imageSet.toList();
   }
 
   void showEnlargedImage(String image) {
+    if (image.trim().isEmpty) return;
+
     final fixedImageUrl = fixEmulatorImageUrl(image);
+
     Get.to(
       () => Dialog.fullscreen(
         child: Column(

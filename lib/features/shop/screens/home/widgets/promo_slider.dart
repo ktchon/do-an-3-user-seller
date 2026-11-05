@@ -14,32 +14,48 @@ class PromoSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = Get.put(BannerController());
     return Obx(() {
-      if (controller.isLoading.value) return CShimmerEffect(width: double.infinity, height: 190);
+      // 1. Cập nhật chiều cao của Shimmer khớp với 150pt
+      if (controller.isLoading.value) {
+        return const CShimmerEffect(width: double.infinity, height: 150);
+      }
 
       if (controller.banners.isEmpty) {
-        return Center(child: Text('Không tìm thấy dữ liệu!'));
+        return const Center(child: Text('Không tìm thấy dữ liệu!'));
       } else {
         return Column(
           children: [
             CarouselSlider(
               options: CarouselOptions(
-                viewportFraction: 1,
+                height: 150,
+                viewportFraction: 1.0,
+                autoPlay: true,
+                enlargeCenterPage: false,
                 onPageChanged: (index, _) => controller.carousalCurrentIndex.value = index,
               ),
               items: controller.banners.map((banner) {
-                // Fix URL trước khi truyền vào BannerImage
                 final fixedImageUrl = fixEmulatorImageUrl(banner.imageUrl);
-                return BannerImage(
-                  fit: BoxFit.cover,
-                  imageUrl: fixedImageUrl,
-                  backgroundColor: Colors.white,
-                  borderRadius: 16,
-                  isNetworkImage: true,
-                  onPressed: () => Get.toNamed(banner.targetScreen),
+                return Builder(
+                  builder: (BuildContext context) {
+                    return SizedBox(
+                      width: double.infinity, // Tràn full chiều ngang
+                      height: 150,
+                      child: BannerImage(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                        ), // Padding 2 bên lề màn hình
+                        fit: BoxFit.cover, // Ảnh phủ đầy khung mà không bị méo hình
+                        imageUrl: fixedImageUrl,
+                        backgroundColor: Colors.white,
+                        borderRadius: 16,
+                        isNetworkImage: true,
+                        onPressed: () => Get.toNamed(banner.targetScreen),
+                      ),
+                    );
+                  },
                 );
               }).toList(),
             ),
-            SizedBox(height: 8),
+            const SizedBox(height: 8),
             Center(
               child: Obx(
                 () => Row(
@@ -49,7 +65,7 @@ class PromoSlider extends StatelessWidget {
                       CircularContainer(
                         height: 4,
                         width: 20,
-                        margin: EdgeInsets.only(right: 10),
+                        margin: const EdgeInsets.only(right: 10),
                         backgroundColor: controller.carousalCurrentIndex.value == i
                             ? Colors.green
                             : Colors.grey,

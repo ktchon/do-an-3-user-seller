@@ -1,164 +1,229 @@
-import 'dart:core';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
-import 'package:get/get_core/src/get_main.dart';
-import 'package:get/get_instance/src/extension_instance.dart';
-import 'package:get/get_state_manager/src/simple/get_controllers.dart';
+import 'package:get/get.dart';
+
 import 'package:shop_app/features/shop/models/product_model.dart';
 import 'package:shop_app/utils/exceptions/firebase_exceptions.dart';
 import 'package:shop_app/utils/exceptions/platform_exceptions.dart';
 
-/// Kho lưu trữ (Repository) dùng để quản lý dữ liệu và các thao tác liên quan đến sản phẩm.
 class ProductRepository extends GetxController {
-  /// Lấy instance duy nhất của ProductRepository thông qua GetX
-  static ProductRepository get instance => Get.find();
+  static ProductRepository get instance => Get.find<ProductRepository>();
 
-  /// Instance của Firebase Firestore để tương tác với cơ sở dữ liệu.
-  final _db = FirebaseFirestore.instance;
+  final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  /// Lấy danh sách sản phẩm nổi bật (featured), giới hạn 4 sản phẩm
+  CollectionReference<Map<String, dynamic>> get _products => _db.collection('Products');
+
+  // ============================================================
+  // ERROR HANDLING
+  // ============================================================
+
+  Future<T> _handleErrors<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on FirebaseException catch (e) {
+      throw CFirebaseException(e.code).message;
+    } on PlatformException catch (e) {
+      throw CPlatformException(e.code).message;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // ============================================================
+  // SELLER PRODUCT VISIBILITY
+  // ============================================================
+
+  /// Tương thích cả sản phẩm Seller mới và dữ liệu legacy từ đồ án trước.
+  /// Nếu document có approvalStatus thì bắt buộc APPROVED + isActive=true.
+  /// Nếu không có approvalStatus, áp dụng quy tắc legacy và loại trạng thái bị chặn.
+  bool _isVisibleToCustomer(Map<String, dynamic> data) {
+    final rawApproval = (data['approvalStatus'] ?? data['ApprovalStatus'] ?? '')
+        .toString()
+        .trim()
+        .toUpperCase();
+    if (rawApproval.isNotEmpty) {
+      final active = data['isActive'] ?? data['IsActive'];
+      return rawApproval == 'APPROVED' && active == true;
+    }
+
+    final rawStatus = (data['status'] ?? data['Status'] ?? '').toString().trim().toUpperCase();
+    if (const {'PENDING', 'REJECTED', 'INACTIVE', 'DISABLED', 'DRAFT'}.contains(rawStatus)) {
+      return false;
+    }
+    final active = data['isActive'] ?? data['IsActive'];
+    return active != false && active != 0;
+  }
+
+  bool _matchesCategory(Map<String, dynamic> data, String? categoryId) {
+    if (categoryId == null || categoryId.trim().isEmpty) return true;
+    final value = (data['categoryId'] ?? data['CategoryId'] ?? '').toString();
+    return value == categoryId;
+  }
+
+  bool _isFeatured(Map<String, dynamic> data) => (data['isFeatured'] ?? data['IsFeatured']) == true;
+
+  /// Lấy dữ liệu trực tiếp rồi lọc tại client để không bỏ sót document legacy
+  /// chỉ vì tên field khác chữ hoa/thường. Phù hợp quy mô hiện tại của đồ án.
+  Future<List<ProductModel>> _getSellerProducts({
+    String? categoryId,
+    bool featuredOnly = false,
+    int limit = -1,
+  }) async {
+    final snapshot = await _products.get();
+    final products = snapshot.docs
+        .where((doc) => _isVisibleToCustomer(doc.data()))
+        .where((doc) => _matchesCategory(doc.data(), categoryId))
+        .where((doc) => !featuredOnly || _isFeatured(doc.data()))
+        .map(ProductModel.fromSnapshot)
+        .toList();
+
+    products.sort((a, b) {
+      final ad = a.createdAt ?? a.date;
+      final bd = b.createdAt ?? b.date;
+      if (ad == null && bd == null) return 0;
+      if (ad == null) return 1;
+      if (bd == null) return -1;
+      return bd.compareTo(ad);
+    });
+
+    return limit >= 0 ? products.take(limit).toList() : products;
+  }
+
+  List<ProductModel> _mapVisibleDocuments(
+    Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    return docs
+        .where((doc) => _isVisibleToCustomer(doc.data()))
+        .map(ProductModel.fromSnapshot)
+        .toList();
+  }
+
+  // ============================================================
+  // FEATURED PRODUCTS
+  // ============================================================
+
+  /// Lấy tối đa 12 sản phẩm nổi bật cho Home.
   Future<List<ProductModel>> getFeaturedProducts() async {
-    try {
-      final snapshot = await _db
-          .collection('Products')
-          .where('IsFeatured', isEqualTo: true)
-          .limit(12)
-          .get();
-
-      return snapshot.docs.map((e) => ProductModel.fromSnapshot(e)).toList();
-    } on FirebaseException catch (e) {
-      throw CFirebaseException(e.code).message;
-    } on PlatformException catch (e) {
-      throw CPlatformException(e.code).message;
-    } catch (e) {
-      throw 'Đã xảy ra lỗi. Vui lòng thử lại sau';
-    }
+    return _handleErrors(() async {
+      return _getSellerProducts(featuredOnly: true, limit: 12);
+    });
   }
 
-  /// Lấy danh sách sản phẩm nổi bật (featured),
+  /// Lấy tất cả sản phẩm Seller được đánh dấu nổi bật.
   Future<List<ProductModel>> getAllFeaturedProducts() async {
-    try {
-      final snapshot = await _db.collection('Products').where('IsFeatured', isEqualTo: true).get();
-
-      return snapshot.docs.map((e) => ProductModel.fromSnapshot(e)).toList();
-    } on FirebaseException catch (e) {
-      throw CFirebaseException(e.code).message;
-    } on PlatformException catch (e) {
-      throw CPlatformException(e.code).message;
-    } catch (e) {
-      throw 'Đã xảy ra lỗi. Vui lòng thử lại sau';
-    }
+    return _handleErrors(() async {
+      return _getSellerProducts(featuredOnly: true);
+    });
   }
 
-  /// Lấy danh sách sản phẩm dựa trên thương hiệu
-  Future<List<ProductModel>> fetchProductsByQuery(Query query) async {
-    try {
-      final querySnapshot = await query.get();
+  // ============================================================
+  // ALL PRODUCTS
+  // ============================================================
 
-      final List<ProductModel> productList = querySnapshot.docs
-          .map((doc) => ProductModel.fromQuerySnapshot(doc))
-          .toList();
-
-      return productList;
-    } on FirebaseException catch (e) {
-      throw CFirebaseException(e.code).message;
-    } on PlatformException catch (e) {
-      throw CPlatformException(e.code).message;
-    } catch (e) {
-      throw 'Có lỗi gì đó xảy ra. Vui lòng thử lại';
-    }
+  /// Lấy toàn bộ sản phẩm Seller đủ điều kiện hiển thị.
+  Future<List<ProductModel>> getAllProducts({int limit = -1}) async {
+    return _handleErrors(() async {
+      return _getSellerProducts(limit: limit);
+    });
   }
 
-  /// Lấy danh sách sản phẩm dựa trên danh sách ID cung cấp (Query)
-  Future<List<ProductModel>> getFavouriteProducts(List<String> productIds) async {
-    try {
-      // Truy cập vào collection 'Products', tìm các tài liệu có ID nằm trong danh sách productIds
-      final snapshot = await _db
-          .collection('Products')
-          .where(FieldPath.documentId, whereIn: productIds)
-          .get();
+  // ============================================================
+  // QUERY
+  // ============================================================
 
-      // Chuyển đổi dữ liệu từ snapshot của Firebase thành danh sách các đối tượng ProductModel
+  /// API tương thích với những màn hình đang truyền Query vào repository.
+  ///
+  /// Lưu ý: Query đầu vào phải nhắm tới collection Products.
+  /// Kết quả vẫn được kiểm tra trạng thái Seller.
+  Future<List<ProductModel>> fetchProductsByQuery(Query<Object?> query) async {
+    return _handleErrors(() async {
+      final snapshot = await query.get();
+
       return snapshot.docs
-          .map((querySnapshot) => ProductModel.fromSnapshot(querySnapshot))
+          .where((doc) {
+            final data = doc.data();
+
+            return data is Map<String, dynamic> && _isVisibleToCustomer(data);
+          })
+          .map((doc) {
+            return ProductModel.fromMap(doc.id, Map<String, dynamic>.from(doc.data() as Map));
+          })
           .toList();
-    } on FirebaseException catch (e) {
-      // Xử lý lỗi riêng biệt từ Firebase
-      throw CFirebaseException(e.code).message;
-    } on PlatformException catch (e) {
-      // Xử lý lỗi từ nền tảng (iOS/Android)
-      throw CPlatformException(e.code).message;
-    } catch (e) {
-      // Các lỗi không xác định khác
-      throw 'Đã có lỗi xảy ra. Vui lòng thử lại sau.';
-    }
+    });
   }
 
-  // Lấy sản phẩm theo thương hiệu
+  // ============================================================
+  // FAVOURITES
+  // ============================================================
+
+  Future<List<ProductModel>> getFavouriteProducts(List<String> productIds) async {
+    return _handleErrors(() async {
+      if (productIds.isEmpty) {
+        return <ProductModel>[];
+      }
+
+      final uniqueIds = productIds.toSet().toList();
+      final result = <ProductModel>[];
+
+      // Giới hạn mỗi truy vấn whereIn để tránh vượt giới hạn Firestore.
+      for (var i = 0; i < uniqueIds.length; i += 30) {
+        final end = (i + 30 < uniqueIds.length) ? i + 30 : uniqueIds.length;
+
+        final batch = uniqueIds.sublist(i, end);
+
+        final snapshot = await _products.where(FieldPath.documentId, whereIn: batch).get();
+
+        result.addAll(_mapVisibleDocuments(snapshot.docs));
+      }
+
+      return result;
+    });
+  }
+
+  // ============================================================
+  // BRAND
+  // ============================================================
+
   Future<List<ProductModel>> getProductsForBrand({required String brandId, int limit = -1}) async {
-    try {
-      final querySnapshot = limit == -1
-          ? await _db.collection('Products').where('Brand.Id', isEqualTo: brandId).get()
-          : await _db
-                .collection('Products')
-                .where('Brand.Id', isEqualTo: brandId)
-                .limit(limit)
-                .get();
+    return _handleErrors(() async {
+      final products = await _getSellerProducts();
 
-      final products = querySnapshot.docs.map((doc) => ProductModel.fromSnapshot(doc)).toList();
+      final filtered = products.where((product) {
+        return product.brand?.id.toString() == brandId;
+      }).toList();
 
-      return products;
-    } on FirebaseException catch (e) {
-      throw CFirebaseException(e.code).message;
-    } on PlatformException catch (e) {
-      throw CPlatformException(e.code).message;
-    } catch (e) {
-      throw 'Something went wrong. Please try again';
-    }
+      if (limit >= 0) {
+        return filtered.take(limit).toList();
+      }
+
+      return filtered;
+    });
   }
 
-  // Lấy sản phẩm theo danh mục
+  // ============================================================
+  // CATEGORY
+  // ============================================================
+
+  /// Lấy sản phẩm Seller theo categoryId trực tiếp trong Products.
+  ///
+  /// Không truy vấn ProductCategory.
   Future<List<ProductModel>> getProductsForCategory({
     required String categoryId,
     int limit = 6,
   }) async {
-    try {
-      final productCategoryQuery = limit == -1
-          ? await _db.collection('ProductCategory').where('categoryId', isEqualTo: categoryId).get()
-          : await _db
-                .collection('ProductCategory')
-                .where('categoryId', isEqualTo: categoryId)
-                .limit(limit)
-                .get();
+    return _handleErrors(() async {
+      if (categoryId.trim().isEmpty) {
+        return <ProductModel>[];
+      }
 
-      // Trích xuất danh sách productId từ các documents (thường là kết quả query từ collection liên kết category-product)
-      List<String> productIDs = productCategoryQuery.docs
-          .map((doc) => doc['productId'] as String)
-          .toList();
-
-      // Tạo query để lấy toàn bộ thông tin sản phẩm từ collection 'Products'
-      // Dùng whereIn để lọc theo danh sách productIDs (lấy theo documentId của collection Products)
-      final productsQuery = await _db
-          .collection('Products')
-          .where(FieldPath.documentId, whereIn: productIDs)
-          .get();
-
-      // Chuyển đổi dữ liệu từ các documents vừa lấy được thành List<ProductModel>
-      List<ProductModel> products = productsQuery.docs
-          .map((doc) => ProductModel.fromSnapshot(doc))
-          .toList();
-
-      return products;
-    } on FirebaseException catch (e) {
-      throw CFirebaseException(e.code).message;
-    } on PlatformException catch (e) {
-      throw CPlatformException(e.code).message;
-    } catch (e) {
-      throw 'Something went wrong. Please try again';
-    }
+      return _getSellerProducts(categoryId: categoryId, limit: limit);
+    });
   }
 
-  /// 1. SẢN PHẨM TƯƠNG TỰ (query động)
+  // ============================================================
+  // SIMILAR PRODUCTS
+  // ============================================================
+
   Future<List<ProductModel>> getSimilarProducts({
     required String productId,
     required String categoryId,
@@ -166,53 +231,50 @@ class ProductRepository extends GetxController {
     int limit = 8,
   }) async {
     try {
-      print("🔍 Query similar - CategoryId: $categoryId, BrandId: $brandId, Exclude: $productId");
+      final products = await _getSellerProducts(categoryId: categoryId);
 
-      Query query = _db
-          .collection('Products')
-          .where('CategoryId', isEqualTo: categoryId)
-          .where(FieldPath.documentId, isNotEqualTo: productId)
-          .limit(limit);
+      final filtered = products.where((product) {
+        if (product.id == productId) {
+          return false;
+        }
 
-      if (brandId.isNotEmpty) {
-        query = query.where('Brand.Id', isEqualTo: brandId);
+        if (brandId.isNotEmpty && product.brand?.id.toString() != brandId) {
+          return false;
+        }
+
+        return true;
+      }).toList();
+
+      if (limit >= 0) {
+        return filtered.take(limit).toList();
       }
 
-      final snapshot = await query.get();
-
-      print("📊 Docs length: ${snapshot.docs.length}");
-
-      // SỬA Ở ĐÂY: Chuyển QueryDocumentSnapshot thành DocumentSnapshot
-      final products = snapshot.docs
-          .map((doc) => ProductModel.fromSnapshot(doc as DocumentSnapshot<Map<String, dynamic>>))
-          .toList();
-
-      print("✅ Similar products loaded: ${products.length} items");
-      return products;
-    } catch (e) {
-      print("❌ getSimilarProducts error: $e");
+      return filtered;
+    } catch (_) {
       return [];
     }
   }
 
-  /// 2. SẢN PHẨM KÈM THEO (dùng complementaryProductIds)
+  // ============================================================
+  // COMPLEMENTARY PRODUCTS
+  // ============================================================
+
   Future<List<ProductModel>> getComplementaryProducts(List<String> ids) async {
-    if (ids.isEmpty) return [];
+    if (ids.isEmpty) {
+      return [];
+    }
 
     try {
-      final snapshot = await _db
-          .collection('Products')
-          .where(FieldPath.documentId, whereIn: ids)
-          .get();
-
-      return snapshot.docs.map((doc) => ProductModel.fromSnapshot(doc)).toList();
-    } catch (e) {
-      print("❌ getComplementaryProducts error: $e");
+      return await getFavouriteProducts(ids);
+    } catch (_) {
       return [];
     }
   }
 
-  /// 3. GỢI Ý DỰA TRÊN LỊCH SỬ MUA (đã mua trước)
+  // ============================================================
+  // PURCHASE HISTORY RECOMMENDATIONS
+  // ============================================================
+
   Future<List<ProductModel>> getRecommendationsFromPurchaseHistory(
     String userId, {
     int limit = 8,
@@ -220,26 +282,40 @@ class ProductRepository extends GetxController {
     try {
       final orders = await _db.collection('Users').doc(userId).collection('Orders').get();
 
-      // Lấy tất cả productId đã mua
-      final Set<String> boughtProductIds = {};
-      for (var orderDoc in orders.docs) {
-        final items = orderDoc['items'] as List<dynamic>;
-        for (var item in items) {
-          boughtProductIds.add(item['productId']);
+      final boughtProductIds = <String>{};
+
+      for (final orderDoc in orders.docs) {
+        final items = orderDoc.data()['items'];
+
+        if (items is! Iterable) {
+          continue;
+        }
+
+        for (final item in items) {
+          if (item is! Map) {
+            continue;
+          }
+
+          final productId = item['productId']?.toString() ?? '';
+
+          if (productId.isNotEmpty) {
+            boughtProductIds.add(productId);
+          }
         }
       }
 
-      if (boughtProductIds.isEmpty) return [];
+      if (boughtProductIds.isEmpty) {
+        return [];
+      }
 
-      // Query sản phẩm tương tự những gì đã mua
-      final snapshot = await _db
-          .collection('Products')
-          .where(FieldPath.documentId, whereIn: boughtProductIds.take(10).toList())
-          .get();
+      final products = await getFavouriteProducts(boughtProductIds.toList());
 
-      return snapshot.docs.map((doc) => ProductModel.fromSnapshot(doc)).toList();
-    } catch (e) {
-      print("❌ getRecommendationsFromPurchaseHistory error: $e");
+      if (limit >= 0) {
+        return products.take(limit).toList();
+      }
+
+      return products;
+    } catch (_) {
       return [];
     }
   }

@@ -55,7 +55,7 @@ class NotificationScreen extends GetView<NotificationController> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.delete_outline),
-                  color: Colors.white, // ← Icon trắng
+                  color: Colors.white, 
                   onPressed: () => _confirmDeleteSelected(context),
                 ),
                 IconButton(
