@@ -1,15 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
+import 'package:shop_app/features/customer/screens/ai_shopping/customer_ai_shopping_screen.dart';
+import 'package:shop_app/features/customer/services/customer_presence_service.dart';
 import 'package:shop_app/features/personalization/screens/settings/settings.dart';
-import 'package:shop_app/features/shop/controllers/notification/notification_controller.dart';
-import 'package:shop_app/features/shop/screens/home/home.dart';
-import 'package:shop_app/features/shop/screens/notification/notification_screen.dart';
-import 'package:shop_app/features/shop/screens/store/store.dart';
-import 'package:shop_app/features/shop/screens/wishlist/wishlist.dart';
+import 'package:shop_app/features/customer/controllers/notification/notification_controller.dart';
+import 'package:shop_app/features/customer/screens/home/home.dart';
+import 'package:shop_app/features/customer/screens/notification/notification_screen.dart';
+import 'package:shop_app/features/customer/screens/store/store.dart';
+import 'package:shop_app/features/customer/screens/wishlist/wishlist.dart';
 
-class NavigationMenu extends StatelessWidget {
+class NavigationMenu extends StatefulWidget {
   const NavigationMenu({super.key});
+
+  @override
+  State<NavigationMenu> createState() => _NavigationMenuState();
+}
+
+class _NavigationMenuState extends State<NavigationMenu> {
+  double _aiRight = 16;
+  double _aiBottom = 20;
+
+  static const Color _aiPrimary = Color(0xFF16A34A);
+
+  @override
+  void initState() {
+    super.initState();
+
+    CustomerPresenceService.instance.start();
+  }
+
+  @override
+  void dispose() {
+    CustomerPresenceService.instance.stop();
+
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +71,6 @@ class NavigationMenu extends StatelessWidget {
               // Loại bỏ hiệu ứng container màu nhạt khi chọn
               indicatorColor: Colors.transparent,
 
-              
               iconTheme: WidgetStateProperty.resolveWith((states) {
                 if (states.contains(WidgetState.selected)) {
                   return IconThemeData(color: selectedColor);
@@ -85,7 +110,41 @@ class NavigationMenu extends StatelessWidget {
           ),
         );
       }),
-      body: Obx(() => controller.screens[controller.selectedIndex.value]),
+      body: Stack(
+        children: [
+          Obx(() => controller.screens[controller.selectedIndex.value]),
+
+          Positioned(
+            right: _aiRight,
+            bottom: _aiBottom,
+            child: GestureDetector(
+              onPanUpdate: (details) {
+                setState(() {
+                  _aiRight -= details.delta.dx;
+                  _aiBottom -= details.delta.dy;
+
+                  _aiRight = _aiRight.clamp(8.0, MediaQuery.of(context).size.width - 64);
+
+                  _aiBottom = _aiBottom.clamp(8.0, MediaQuery.of(context).size.height - 160);
+                });
+              },
+              onTap: () {
+                Get.to(
+                  () => const CustomerAiShoppingScreen(),
+                  transition: Transition.rightToLeft,
+                  duration: const Duration(milliseconds: 250),
+                );
+              },
+              child: Image.asset(
+                'assets/logo/ai_assistant.png',
+                width: 68,
+                height: 68,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

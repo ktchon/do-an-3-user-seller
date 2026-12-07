@@ -118,7 +118,9 @@ class SellerScaffold extends StatelessWidget {
       ),
       drawer: showMenu
           ? Drawer(
+            backgroundColor: Colors.white,
               child: SafeArea(
+
                 child: Column(
                   children: [
                     if (drawerHeader != null)

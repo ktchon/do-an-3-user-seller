@@ -313,17 +313,233 @@ exports.createGHNOrder = functions.https.onRequest(async (req, res) => {
 // ════════════════════════════════════════════════════════════
 // HELPER: Gửi FCM + lưu Notification document
 // ════════════════════════════════════════════════════════════
- 
-async function sendNotification({ userId, type, subtype, title, body, image, data }) {
-  try {
+  
+  async function sendNotification({
+    userId,
+    type,
+    subtype,
+    title,
+    body,
+    image,
+    data,
+    notificationId,
+  }) {
     const userDoc = await db.collection("Users").doc(userId).get();
-    if (!userDoc.exists) return;
- 
-    const fcmToken = userDoc.data().fcmToken;
- 
-    // Lưu vào Firestore
-    await db.collection("Notifications").add({
-      userId,
+
+    if (!userDoc.exists) {
+      console.warn(`[Notification] User not found: ${userId}`);
+      return;
+    }
+
+    const fcmToken = userDoc.data()?.fcmToken || null;
+
+    const notificationRef = notificationId
+      ? db.collection("Notifications").doc(notificationId)
+      : db.collection("Notifications").doc();
+
+    // Tạo notification nếu chưa tồn tại.
+    // Nếu đã tồn tại nhưng FCM chưa gửi thành công, cho phép retry.
+    const shouldSendPush = await db.runTransaction(async (transaction) => {
+      const existing = await transaction.get(notificationRef);
+
+      if (existing.exists) {
+        const status = existing.data()?.pushStatus;
+
+        // Đã gửi thành công thì không gửi lại.
+        if (status === "SENT") return false;
+
+        // Không có token thì giữ thông báo trong ứng dụng,
+        // không cố gửi push.
+        if (!fcmToken) {
+          transaction.update(notificationRef, {
+            pushStatus: "NO_TOKEN",
+          });
+          return false;
+        }
+
+        transaction.update(notificationRef, {
+          pushStatus: "SENDING",
+          pushAttemptAt: admin.firestore.FieldValue.serverTimestamp(),
+          pushError: admin.firestore.FieldValue.delete(),
+        });
+
+        return true;
+      }
+
+      transaction.create(notificationRef, {
+        userId,
+        type,
+        subtype: subtype || null,
+        title,
+        body,
+        image: image || null,
+        isRead: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        data: data || {},
+        pushStatus: fcmToken ? "SENDING" : "NO_TOKEN",
+        pushAttemptAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      return Boolean(fcmToken);
+    });
+
+    if (!shouldSendPush) {
+      if (!fcmToken) {
+        console.warn(`[Notification] User has no FCM token: ${userId}`);
+      }
+      return;
+    }
+
+    const payloadData = Object.fromEntries(
+      Object.entries({
+        ...(data || {}),
+        type,
+        subtype: subtype || "",
+        notificationId: notificationRef.id,
+        recipientRole: "CUSTOMER",
+      }).map(([key, value]) => [
+        key,
+        String(value ?? ""),
+      ])
+    );
+
+    try {
+      await admin.messaging().send({
+        token: fcmToken,
+        notification: { title, body },
+        data: payloadData,
+        android: {
+          notification: {
+            channelId:
+              type === "order"
+                ? "order_channel"
+                : type === "chat"
+                  ? "chat_channel"
+                  : type === "promo"
+                    ? "promo_channel"
+                    : "general_channel",
+          },
+          priority: "high",
+        },
+        apns: {
+          payload: {
+            aps: {
+              badge: 1,
+              sound: "default",
+            },
+          },
+        },
+      });
+
+      await notificationRef.update({
+        pushStatus: "SENT",
+        pushSentAt: admin.firestore.FieldValue.serverTimestamp(),
+        pushError: admin.firestore.FieldValue.delete(),
+      });
+
+      console.log(`[FCM] Sent to ${userId}: ${title}`);
+    } catch (error) {
+      await notificationRef.update({
+        pushStatus: "FAILED",
+        pushError: String(error?.message || error).slice(0, 500),
+      });
+
+      // Bắt buộc ném lỗi để Cloud Functions retry.
+      throw error;
+    }
+  }
+
+
+// ════════════════════════════════════════════════════════════
+// SELLER NOTIFICATIONS
+// Dùng riêng helper này để giữ nguyên luồng thông báo Customer.
+// ════════════════════════════════════════════════════════════
+
+async function getShopOwnerId(shopId) {
+  const normalizedShopId = String(shopId || "").trim();
+  if (!normalizedShopId) return null;
+
+  const shopSnap = await db.collection("Shops").doc(normalizedShopId).get();
+
+  if (!shopSnap.exists) {
+    console.warn(`[SellerNotification] Shop not found: ${normalizedShopId}`);
+    return null;
+  }
+
+  const ownerId = String(shopSnap.data()?.ownerId || "").trim();
+  return ownerId || null;
+}
+
+function stringifyFcmData(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+
+  return JSON.stringify(value);
+}
+
+async function sendSellerNotification({
+  sellerId,
+  type,
+  subtype,
+  title,
+  body,
+  image,
+  data,
+  notificationId,
+}) {
+  if (!sellerId || !notificationId) {
+    throw new Error("sendSellerNotification: thiếu sellerId hoặc notificationId.");
+  }
+
+  const userRef = db.collection("Users").doc(sellerId);
+  const userSnap = await userRef.get();
+
+  if (!userSnap.exists) {
+    console.warn(`[SellerNotification] Seller user not found: ${sellerId}`);
+    return;
+  }
+
+  const fcmToken = userSnap.data()?.fcmToken || null;
+  const notificationRef = db.collection("Notifications").doc(notificationId);
+
+  // Claim gửi FCM trong transaction để hạn chế gửi trùng.
+  const shouldSendPush = await db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(notificationRef);
+
+    if (existing.exists) {
+      const current = existing.data() || {};
+
+      if (
+        current.pushStatus === "SENT" ||
+        current.pushStatus === "NO_TOKEN" ||
+        current.pushSentAt
+      ) {
+        return false;
+      }
+
+      const lastAttemptAt = current.pushAttemptAt?.toDate?.();
+
+      const isRecentAttempt =
+        current.pushStatus === "SENDING" &&
+        lastAttemptAt &&
+        Date.now() - lastAttemptAt.getTime() < 2 * 60 * 1000;
+
+      if (isRecentAttempt) return false;
+
+      transaction.update(notificationRef, {
+        pushStatus: fcmToken ? "SENDING" : "NO_TOKEN",
+        pushAttemptAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      return Boolean(fcmToken);
+    }
+
+    transaction.create(notificationRef, {
+      userId: sellerId,
       type,
       subtype: subtype || null,
       title,
@@ -331,110 +547,475 @@ async function sendNotification({ userId, type, subtype, title, body, image, dat
       image: image || null,
       isRead: false,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      data: data || {},
+      data: {
+        ...(data || {}),
+        recipientRole: "SELLER",
+      },
+      pushStatus: fcmToken ? "SENDING" : "NO_TOKEN",
+      pushAttemptAt: admin.firestore.FieldValue.serverTimestamp(),
     });
- 
-    // Gửi push nếu có token
-    if (fcmToken) {
-      await admin.messaging().send({
-        token: fcmToken,
-        notification: { title, body },
-        data: {
-          type,
-          subtype: subtype || "",
-          ...Object.fromEntries(
-            Object.entries(data || {}).map(([k, v]) => [k, String(v)])
-          ),
-        },
-        android: {
-          notification: { channelId: type === "order" ? "order_channel" : type === "chat" ? "chat_channel" : type === "promo" ? "promo_channel" : "general_channel" },
-          priority: "high",
-        },
-        apns: {
-          payload: { aps: { badge: 1, sound: "default" } },
-        },
-      });
-      console.log(`[FCM] Sent to ${userId}: ${title}`);
+
+    return Boolean(fcmToken);
+  });
+
+  if (!shouldSendPush) {
+    if (!fcmToken) {
+      console.warn(`[SellerNotification] Seller has no FCM token: ${sellerId}`);
     }
-  } catch (err) {
-    console.error("[sendNotification] Error:", err);
+    return;
   }
+
+  const payloadData = Object.fromEntries(
+    Object.entries({
+      ...(data || {}),
+      type,
+      subtype: subtype || "",
+      recipientRole: "SELLER",
+      notificationId,
+    }).map(([key, value]) => [key, stringifyFcmData(value)])
+  );
+
+  try {
+    await admin.messaging().send({
+      token: fcmToken,
+      notification: { title, body },
+      data: payloadData,
+      android: {
+        priority: "high",
+        notification: {
+          channelId: type === "order" ? "order_channel" : "general_channel",
+        },
+      },
+      apns: {
+        payload: {
+          aps: {
+            sound: "default",
+            badge: 1,
+          },
+        },
+      },
+    });
+
+    await notificationRef.update({
+      pushStatus: "SENT",
+      pushSentAt: admin.firestore.FieldValue.serverTimestamp(),
+      pushError: admin.firestore.FieldValue.delete(),
+    });
+
+    console.log(`[SellerNotification] FCM sent to ${sellerId}: ${title}`);
+  } catch (error) {
+    await notificationRef.update({
+      pushStatus: "PENDING",
+      pushError: String(error?.message || error).slice(0, 500),
+    });
+
+    // Ném lỗi để Cloud Functions retry.
+    throw error;
+  }
+}
+
+
+// 1. Khách hàng theo dõi Shop.
+exports.onSellerNewFollower = onDocumentCreated(
+  {
+    document: "Shops/{shopId}/Followers/{customerId}",
+    retry: true,
+  },
+  async (event) => {
+    const { shopId, customerId } = event.params;
+
+    const sellerId = await getShopOwnerId(shopId);
+
+    if (!sellerId || sellerId === customerId) return;
+
+    await sendSellerNotification({
+      sellerId,
+      type: "follower",
+      subtype: "new_follower",
+      title: "Cửa hàng có người theo dõi mới",
+      body: "Một khách hàng vừa theo dõi cửa hàng của bạn.",
+      data: {
+        shopId,
+        customerId,
+        recipientRole: "SELLER",
+      },
+      notificationId:
+        `seller_follower_${shopId}_${customerId}_${event.id}`,
+    });
+  }
+);
+
+
+// 2. Khách hàng đặt đơn hàng thuộc Shop.
+exports.onSellerNewOrder = onDocumentCreated(
+  {
+    document: "Orders/{orderId}",
+    retry: true,
+  },
+  async (event) => {
+    const order = event.data?.data();
+    if (!order) return;
+
+    const { orderId } = event.params;
+
+    const shopId = String(order.shopId || "").trim();
+    const customerId = String(order.userId || "").trim();
+
+    if (!shopId) {
+      console.warn(`[SellerNotification] Order ${orderId} thiếu shopId.`);
+      return;
+    }
+
+    const sellerId = await getShopOwnerId(shopId);
+
+    if (!sellerId || sellerId === customerId) return;
+
+    const items = Array.isArray(order.items) ? order.items : [];
+    const firstItem = items[0] || {};
+
+    const productName = firstItem.title || firstItem.name || "sản phẩm";
+
+    const itemSummary = items.length > 1
+      ? `${productName} và ${items.length - 1} sản phẩm khác`
+      : productName;
+
+    await sendSellerNotification({
+      sellerId,
+      type: "order",
+      subtype: "new_order",
+      title: "Bạn có đơn hàng mới",
+      body: `Đơn hàng ${orderId} vừa được tạo • ${itemSummary}`,
+      image: firstItem.image || firstItem.thumbnail || null,
+      data: {
+        orderId,
+        shopId,
+        recipientRole: "SELLER",
+      },
+      notificationId: `seller_order_${orderId}`,
+    });
+  }
+);
+
+
+// 3. Admin duyệt hoặc từ chối sản phẩm.
+exports.onSellerProductModerated = onDocumentUpdated(
+  {
+    document: "Products/{productId}",
+    retry: true,
+  },
+  async (event) => {
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+
+    if (!before || !after) return;
+
+    const oldStatus = String(before.approvalStatus || "").toUpperCase();
+    const newStatus = String(after.approvalStatus || "").toUpperCase();
+
+    if (oldStatus === newStatus) return;
+
+    if (newStatus !== "APPROVED" && newStatus !== "REJECTED") {
+      return;
+    }
+
+    const { productId } = event.params;
+
+    const shopId = String(after.shopId || "").trim();
+
+    if (!shopId) {
+      console.warn(`[SellerNotification] Product ${productId} thiếu shopId.`);
+      return;
+    }
+
+    const sellerId = await getShopOwnerId(shopId);
+    if (!sellerId) return;
+
+    const productName = after.title || after.name || "Sản phẩm";
+
+    const isApproved = newStatus === "APPROVED";
+
+    const rejectionReason = String(after.rejectionReason || "").trim();
+
+    await sendSellerNotification({
+      sellerId,
+      type: "product",
+      subtype: isApproved ? "approved" : "rejected",
+
+      title: isApproved
+        ? "Sản phẩm đã được duyệt"
+        : "Sản phẩm chưa được duyệt",
+
+      body: isApproved
+        ? `"${productName}" đã được duyệt và có thể hiển thị trên cửa hàng.`
+        : `"${productName}" đã bị từ chối.${rejectionReason ? ` Lý do: ${rejectionReason}` : ""}`,
+
+      image: after.thumbnail || after.image || null,
+
+      data: {
+        productId,
+        shopId,
+        approvalStatus: newStatus,
+        recipientRole: "SELLER",
+      },
+
+      notificationId:
+        `seller_product_${productId}_${newStatus}_${event.id}`,
+    });
+  }
+);
+
+function resolveOrderNotification(before, after) {
+  const wasPaid =
+  before?.paymentStatus === "paid" ||
+  before?.status === "paid";
+
+  const isPaid =
+  after?.paymentStatus === "paid" ||
+  after?.status === "paid";
+
+  const oldShippingStatus = before?.shippingStatus || "";
+  const newShippingStatus = after?.shippingStatus || "";
+
+  
+
+  const oldPaymentStatus = before?.paymentStatus || before?.status || "";
+  const newPaymentStatus = after?.paymentStatus || after?.status || "";
+
+  const oldOrderStatus = before?.orderStatus || "";
+  const newOrderStatus = after?.orderStatus || "";
+
+  // Đơn mới được tạo.
+  if (!before) {
+    if (newPaymentStatus === "paid") {
+      return {
+        eventKey: "paid",
+        subtype: "confirmed",
+        title: "Thanh toán thành công",
+        body: "Đơn hàng của bạn đã được thanh toán thành công.",
+      };
+    }
+
+    return {
+      eventKey: "placed",
+      subtype: "placed",
+      title: "Đặt hàng thành công",
+      body: "Đơn hàng của bạn đã được tạo thành công.",
+    };
+  }
+
+  // Thanh toán thành công.
+  if (!wasPaid && isPaid) {
+    return {
+      eventKey: "paid",
+      subtype: "confirmed",
+      title: "Thanh toán thành công",
+      body: "Shop sẽ sớm chuẩn bị đơn hàng của bạn.",
+    };
+  }
+
+  // Trạng thái xử lý của Shop.
+  if (oldOrderStatus !== newOrderStatus) {
+    switch (newOrderStatus) {
+      case "confirmed":
+        return {
+          eventKey: "confirmed",
+          subtype: "confirmed",
+          title: "Shop đã xác nhận đơn hàng",
+          body: "Shop đã tiếp nhận và xác nhận đơn hàng của bạn.",
+        };
+
+      case "processing":
+        return {
+          eventKey: "processing",
+          subtype: "packed",
+          title: "Shop đang chuẩn bị hàng",
+          body: "Đơn hàng của bạn đang được chuẩn bị.",
+        };
+
+      case "readyForPickup":
+        return {
+          eventKey: "ready_for_pickup",
+          subtype: "packed",
+          title: "Đơn hàng đã sẵn sàng",
+          body: "Đơn hàng đã sẵn sàng để bàn giao cho đơn vị vận chuyển.",
+        };
+
+      case "cancelled":
+        return {
+          eventKey: "cancelled",
+          subtype: "failed",
+          title: "Đơn hàng đã bị hủy",
+          body: after.cancelReason || "Đơn hàng của bạn đã bị hủy.",
+        };
+    }
+  }
+
+  // Trạng thái vận chuyển của Shipper.
+  if (oldShippingStatus !== newShippingStatus) {
+    switch (newShippingStatus) {
+      case "pickedUp":
+        return {
+          eventKey: "picked_up",
+          subtype: "shipping",
+          title: "Đơn hàng đã được lấy",
+          body: "Đơn hàng đã được bàn giao cho đơn vị vận chuyển.",
+        };
+
+      case "inTransit":
+        return {
+          eventKey: "in_transit",
+          subtype: "shipping",
+          title: "Đơn hàng đang vận chuyển",
+          body: "Đơn hàng đang trên đường đến bạn.",
+        };
+
+      case "outForDelivery":
+        return {
+          eventKey: "out_for_delivery",
+          subtype: "shipping",
+          title: "Shipper đang giao hàng",
+          body: "Đơn hàng đang được giao đến địa chỉ của bạn.",
+        };
+
+      case "delivered":
+        return {
+          eventKey: "delivered",
+          subtype: "delivered",
+          title: "Giao hàng thành công",
+          body: "Bạn đã nhận được đơn hàng. Hãy đánh giá sản phẩm nhé!",
+        };
+
+      case "deliveryFailed":
+        return {
+          eventKey: "delivery_failed",
+          subtype: "failed",
+          title: "Giao hàng không thành công",
+          body: after.deliveryFailureReason ||
+            "Shipper chưa thể giao đơn hàng cho bạn.",
+        };
+
+      case "customerRefused":
+        return {
+          eventKey: "customer_refused",
+          subtype: "failed",
+          title: "Đơn hàng bị từ chối nhận",
+          body: after.refusalReason ||
+            "Đơn hàng đang chờ xử lý hoàn trả về Shop.",
+        };
+
+      case "returning":
+        return {
+          eventKey: "returning",
+          subtype: "returned",
+          title: "Đơn hàng đang được hoàn về Shop",
+          body: "Đơn hàng đang trên đường hoàn trả về Shop.",
+        };
+
+      case "returned":
+        return {
+          eventKey: "returned",
+          subtype: "returned",
+          title: "Đơn hàng đã hoàn về Shop",
+          body: "Shop đã nhận lại đơn hàng của bạn.",
+        };
+    }
+  }
+
+  return null;
 }
  
 // ════════════════════════════════════════════════════════════
 // 5. NOTIFICATION: Đơn hàng đổi trạng thái
 // ════════════════════════════════════════════════════════════
  
-exports.onOrderStatusChange = onDocumentWritten(
+async function handleOrderNotification(event, orderType) {
+  const beforeSnapshot = event.data?.before;
+  const afterSnapshot = event.data?.after;
+
+  if (!afterSnapshot?.exists) return;
+
+  const before = beforeSnapshot?.exists
+    ? beforeSnapshot.data()
+    : null;
+
+  const after = afterSnapshot.data();
+
+  const userId = after.userId;
+  const orderId = event.params.orderId;
+
+  if (!userId || !orderId) return;
+
+  const notification = resolveOrderNotification(before, after);
+
+  if (!notification) return;
+
+  const items = Array.isArray(after.items) ? after.items : [];
+  const firstItem = items[0] || {};
+
+  const productName =
+    firstItem.title || firstItem.name || "sản phẩm";
+
+  const itemText = items.length > 1
+    ? `${productName} và ${items.length - 1} sản phẩm khác`
+    : productName;
+
+  const shopId = after.shopId || "";
+  const parentOrderId = after.parentOrderId ||
+    after.checkoutGroupId || "";
+
+  const data = {
+    orderId,
+    shopId,
+    parentOrderId,
+    orderType,
+  };
+
+  // Không để thông báo của các đơn Shop bị nhầm lẫn.
+  const body = `${orderId} • ${notification.body} • ${itemText}`;
+
+  await sendNotification({
+    userId,
+    type: "order",
+    subtype: notification.subtype,
+    title: notification.title,
+    body,
+    image: firstItem.image || firstItem.thumbnail || null,
+    data,
+    notificationId: `order_${orderId}_${notification.eventKey}`,
+  });
+
+  // Đơn QR tổng được giữ để đối soát thanh toán.
+  // Khi đã tách ShopOrders, thông báo trạng thái giao hàng
+  // sẽ được phát sinh từ từng đơn con.
+  if (
+    orderType === "Legacy" &&
+    Array.isArray(after.items) &&
+    after.items.length > 0 &&
+    after.paymentMethod === "bank_transfer" &&
+    notification.eventKey !== "paid"
+  ) {
+    return;
+  }
+}
+
+exports.onCanonicalOrderWritten = onDocumentWritten(
+  "Orders/{orderId}",
+  async (event) => {
+    await handleOrderNotification(event, "Orders");
+  }
+);
+
+exports.onShopOrderWritten = onDocumentWritten(
+  "ShopOrders/{orderId}",
+  async (event) => {
+    await handleOrderNotification(event, "ShopOrders");
+  }
+);
+
+exports.onLegacyOrderWritten = onDocumentWritten(
   "Users/{userId}/Orders/{orderId}",
   async (event) => {
-    const before = event.data?.before?.data();
-    const after  = event.data?.after?.data();
-    const { userId, orderId } = event.params;
- 
-    if (!after) return;
-    if (before?.status === after.status) return;
- 
-    // ── Thông tin sản phẩm ──
-    const items        = after.items || [];
-    const firstItem    = items[0];
-    const productName  = firstItem?.title || firstItem?.name || "sản phẩm";
-    const productImage = firstItem?.image || firstItem?.thumbnail || null;
-    const itemText     = items.length > 1
-      ? `${productName} và ${items.length - 1} sản phẩm khác`
-      : productName;
- 
-    // ── Mã đơn hàng ──
-    const shortId = orderId;
- 
-    const statusMap = {
-      confirmed: {
-        subtype: "placed",
-        title: "🛍️ Đơn hàng đã được xác nhận",
-        body: `${shortId} • ${itemText}`,
-      },
-      paid: {
-        subtype: "confirmed",
-        title: "✅ Thanh toán thành công",
-        body: `${shortId} • ${itemText} - Shop đang chuẩn bị hàng`,
-      },
-      shipping: {
-        subtype: "shipping",
-        title: "🚚 Đơn hàng đang giao",
-        body: `${shortId} • ${itemText} đang trên đường đến bạn`,
-      },
-      delivered: {
-        subtype: "delivered",
-        title: "✅ Giao hàng thành công",
-        body: `${shortId} • ${itemText} đã được giao. Hãy đánh giá nhé!`,
-      },
-      cancelled: {
-        subtype: "failed",
-        title: "❌ Đơn hàng đã huỷ",
-        body: `${shortId} • ${after.cancelReason || "Đơn hàng đã bị huỷ"}`,
-      },
-      returned: {
-        subtype: "returned",
-        title: "🔁 Hoàn trả đơn hàng",
-        body: `${shortId} • ${itemText} đang được hoàn trả về shop`,
-      },
-      refunded: {
-        subtype: "refunded",
-        title: "💸 Hoàn tiền thành công",
-        body: `${shortId} • Tiền hoàn trả đã về tài khoản của bạn`,
-      },
-    };
- 
-    const noti = statusMap[after.status];
-    if (!noti) return;
- 
-    await sendNotification({
-      userId,
-      type: "order",
-      ...noti,
-      image: productImage,
-      data: { orderId },
-    });
+    await handleOrderNotification(event, "Legacy");
   }
 );
  
@@ -642,3 +1223,189 @@ exports.onNewChatMessage = onDocumentCreated(
     });
   }
 );
+
+  const {
+    onConversationMessageNotificationCreated,
+  } = require("./src/chat/on_conversation_message_notification_created");
+
+  exports.onConversationMessageNotificationCreated =
+    onConversationMessageNotificationCreated;
+
+  const {
+    onConversationMessageCreated,
+    requestSeller,
+    finishSellerHandling,
+    pauseConversationAI,
+    resumeConversationAI,
+  } = require("./src/chat/on_conversation_message_created");
+
+  exports.onConversationMessageCreated = onConversationMessageCreated;
+  exports.requestSeller = requestSeller;
+  exports.finishSellerHandling = finishSellerHandling;
+  exports.pauseConversationAI = pauseConversationAI;
+  exports.resumeConversationAI = resumeConversationAI;
+
+
+  const {
+    onConversationResponseMetricsCreated,
+  } = require("./src/chat/on_conversation_response_metrics");
+
+  exports.onConversationResponseMetricsCreated =
+    onConversationResponseMetricsCreated;
+
+  const {
+    sendSellerAIMessage,
+  } = require("./src/seller/seller_ai_callable");
+
+  exports.sendSellerAIMessage = sendSellerAIMessage;
+
+  const {
+    sendCustomerAIMessage,
+  } = require("./src/customer/customer_ai_callable");
+
+  exports.sendCustomerAIMessage = sendCustomerAIMessage;
+
+  /*
+  * Chỉ gửi notification khi Shop tạo phản hồi lần đầu.
+  * Việc chỉnh sửa phản hồi không tạo thêm thông báo liên tục.
+  */
+  exports.onSellerReviewReplyCreated = onDocumentUpdated(
+    {
+      document: "Reviews/{reviewId}",
+      retry: true,
+    },
+    async (event) => {
+      const before = event.data?.before.data();
+      const after = event.data?.after.data();
+
+      if (!before || !after) return;
+
+      const oldReply = before.sellerReply || null;
+      const newReply = after.sellerReply || null;
+
+      // Chỉ xử lý lần đầu Shop phản hồi.
+      if (oldReply || !newReply) return;
+
+      const customerId = String(after.userId || "").trim();
+      const reviewId = event.params.reviewId;
+      const productId = String(after.productId || "").trim();
+      const shopId = String(newReply.shopId || "").trim();
+      const shopName = String(newReply.sellerName || "Shop").trim();
+
+      if (!customerId || !reviewId || !productId || !shopId) return;
+
+      await sendNotification({
+        userId: customerId,
+        type: "review",
+        subtype: "seller_reply",
+        title: `${shopName} đã phản hồi đánh giá của bạn`,
+        body: String(newReply.comment || "Shop đã phản hồi đánh giá sản phẩm."),
+        data: {
+          reviewId,
+          productId,
+          shopId,
+          target: "seller_reply",
+        },
+        notificationId: `review_reply_${reviewId}_${event.id}`,
+      });
+    }
+  );
+  // ════════════════════════════════════════════════════════════
+  // SELLER: CUSTOMER TẠO ĐÁNH GIÁ MỚI
+  // ════════════════════════════════════════════════════════════
+
+  exports.onSellerNewReview = onDocumentCreated(
+    {
+      document: "Reviews/{reviewId}",
+      retry: true,
+    },
+    async (event) => {
+      const review = event.data?.data();
+      if (!review) return;
+
+      const { reviewId } = event.params;
+
+      const productId = String(review.productId || "").trim();
+      const customerId = String(review.userId || "").trim();
+
+      if (!productId || !customerId) {
+        console.warn(
+          `[SellerReview] Review ${reviewId} thiếu productId hoặc userId.`
+        );
+        return;
+      }
+
+      // Ưu tiên shopId đã được Customer ghi khi tạo Review.
+      let shopId = String(review.shopId || "").trim();
+
+      // Fallback cho trường hợp Review chưa có shopId.
+      if (!shopId) {
+        const productSnap = await db
+          .collection("Products")
+          .doc(productId)
+          .get();
+
+        if (!productSnap.exists) {
+          console.warn(
+            `[SellerReview] Không tìm thấy Product ${productId}.`
+          );
+          return;
+        }
+
+        const product = productSnap.data() || {};
+        shopId = String(product.shopId || product.ShopId || "").trim();
+      }
+
+      if (!shopId) {
+        console.warn(
+          `[SellerReview] Không xác định được Shop của Product ${productId}.`
+        );
+        return;
+      }
+
+      const sellerId = await getShopOwnerId(shopId);
+
+      if (!sellerId || sellerId === customerId) return;
+
+      // Bổ sung metadata cho những Review được tạo từ luồng cũ.
+      // Review mới từ Customer đã có sẵn hai trường này.
+      const reviewRef = db.collection("Reviews").doc(reviewId);
+      const metadataUpdate = {};
+
+      if (!review.shopId) {
+        metadataUpdate.shopId = shopId;
+      }
+
+      if (typeof review.sellerViewed !== "boolean") {
+        metadataUpdate.sellerViewed = false;
+      }
+
+      if (Object.keys(metadataUpdate).length > 0) {
+        await reviewRef.update(metadataUpdate);
+      }
+
+      const customerName = String(
+        review.isAnonymous ? "Khách hàng" : (review.userName || "Khách hàng")
+      );
+
+      await sendSellerNotification({
+        sellerId,
+        type: "review",
+        subtype: "new_review",
+        title: "Shop có đánh giá sản phẩm mới",
+        body: `${customerName} vừa đánh giá sản phẩm của cửa hàng.`,
+        data: {
+          reviewId,
+          productId,
+          shopId,
+          target: "seller_reviews",
+          recipientRole: "SELLER",
+        },
+        notificationId: `seller_review_${reviewId}`,
+      });
+    }
+  );
+
+
+
+

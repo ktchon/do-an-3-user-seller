@@ -3,7 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../../features/shop/models/share_product_model.dart';
+import '../../features/customer/models/share_product_model.dart';
 
 class ShareProductRepository {
   Future<void> shareProduct(ShareProductModel product) async {

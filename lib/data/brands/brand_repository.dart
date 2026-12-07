@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_instance/src/extension_instance.dart';
 import 'package:get/get_state_manager/src/simple/get_controllers.dart';
-import 'package:shop_app/features/shop/models/brand_model.dart';
+import 'package:shop_app/features/customer/models/brand_model.dart';
 import 'package:shop_app/utils/exceptions/firebase_exceptions.dart';
 import 'package:shop_app/utils/exceptions/format_exceptions.dart';
 import 'package:shop_app/utils/exceptions/platform_exceptions.dart';

@@ -15,84 +15,103 @@ class SellerRegistrationScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Đăng ký bán hàng')),
-      body: Obx(() {
-        if (controller.isLoading.value) {
-          return const Center(child: CircularProgressIndicator());
-        }
+      body: RefreshIndicator(
+        onRefresh: () => controller.loadApplication(),
+        child: Obx(() {
+          if (controller.isLoading.value) {
+            return const Center(child: CircularProgressIndicator());
+          }
 
-        if (controller.errorMessage.value.isNotEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Iconsax.warning_2, size: 48),
-                  const SizedBox(height: 12),
-                  Text(controller.errorMessage.value, textAlign: TextAlign.center),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: controller.loadApplication,
-                    child: const Text('Thử lại'),
+          if (controller.errorMessage.value.isNotEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Iconsax.warning_2, size: 48),
+                    const SizedBox(height: 12),
+                    Text(controller.errorMessage.value, textAlign: TextAlign.center),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: controller.loadApplication,
+                      child: const Text('Thử lại'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          final application = controller.application.value;
+
+          if (application?.isApproved == true && application?.welcomeSeen == true) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (Get.currentRoute.contains('seller_registration')) {
+                Get.off(() => const NavigationMenuSeller());
+              }
+            });
+
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (application?.isApproved == true) {
+            return _StatusView(
+              icon: Iconsax.verify,
+              title: 'Chúc mừng! Cửa hàng đã được duyệt',
+              message:
+                  'Hồ sơ đăng ký của bạn đã được phê duyệt. '
+                  'Bạn đã sẵn sàng bắt đầu hành trình kinh doanh!',
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    try {
+                      await controller.confirmSellerWelcome();
+                      Get.off(() => const NavigationMenuSeller());
+                    } catch (_) {
+                      // Controller đã hiển thị thông báo lỗi.
+                    }
+                  },
+                  icon: const Icon(Iconsax.shop),
+                  label: const Text('Vào cửa hàng của tôi'),
+                ),
+              ),
+            );
+          }
+
+          // 2. Thêm nút làm mới & bọc scroll để RefreshIndicator hoạt động
+          if (application?.isPending == true) {
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    child: _StatusView(
+                      icon: Iconsax.clock,
+                      title: 'Hồ sơ đang chờ duyệt',
+                      message:
+                          'Chúng tôi đã nhận được hồ sơ. Bạn có thể kéo xuống hoặc bấm nút bên dưới để kiểm tra trạng thái.',
+                      child: OutlinedButton.icon(
+                        onPressed: () => controller.loadApplication(),
+                        icon: const Icon(Iconsax.refresh),
+                        label: const Text('Kiểm tra trạng thái'),
+                      ),
+                    ),
                   ),
-                ],
-              ),
-            ),
+                );
+              },
+            );
+          }
+
+          return _RegistrationForm(
+            controller: controller,
+            wasRejected: application?.isRejected == true,
+            rejectionReason: application?.rejectionReason,
           );
-        }
-
-        final application = controller.application.value;
-
-        if (application?.isApproved == true && application?.welcomeSeen == true) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (Get.currentRoute.contains('seller_registration')) {
-              Get.off(() => const NavigationMenuSeller());
-            }
-          });
-
-          return const Center(child: CircularProgressIndicator());
-        }
-
-        if (application?.isApproved == true) {
-          return _StatusView(
-            icon: Iconsax.verify,
-            title: 'Chúc mừng! Cửa hàng đã được duyệt',
-            message:
-                'Hồ sơ đăng ký của bạn đã được phê duyệt. '
-                'Bạn đã sẵn sàng bắt đầu hành trình kinh doanh!',
-            child: SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () async {
-                  try {
-                    await controller.confirmSellerWelcome();
-                    Get.off(() => const NavigationMenuSeller());
-                  } catch (_) {
-                    // Controller đã hiển thị thông báo lỗi.
-                  }
-                },
-                icon: const Icon(Iconsax.shop),
-                label: const Text('Vào cửa hàng của tôi'),
-              ),
-            ),
-          );
-        }
-
-        if (application?.isPending == true) {
-          return const _StatusView(
-            icon: Iconsax.clock,
-            title: 'Hồ sơ đang chờ duyệt',
-            message:
-                'Chúng tôi đã nhận được hồ sơ. Bạn có thể quay lại sau để kiểm tra trạng thái.',
-          );
-        }
-
-        return _RegistrationForm(
-          controller: controller,
-          wasRejected: application?.isRejected == true,
-          rejectionReason: application?.rejectionReason,
-        );
-      }),
+        }),
+      ),
     );
   }
 }
@@ -156,6 +175,67 @@ class _RegistrationForm extends StatelessWidget {
               return null;
             },
           ),
+
+          const SizedBox(height: 16),
+
+          // Chọn nhiều danh mục cha của cửa hàng.
+          Obx(() {
+            if (controller.isLoadingCategories.value) {
+              return const Center(child: CircularProgressIndicator());
+            }
+
+            if (controller.categoryOptions.isEmpty) {
+              return const Text(
+                'Chưa có danh mục cửa hàng khả dụng.',
+                style: TextStyle(color: Colors.red),
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Danh mục kinh doanh *',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Bạn có thể chọn nhiều danh mục phù hợp với cửa hàng.',
+                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey.shade400),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: controller.categoryOptions.map((category) {
+                      final isSelected = controller.selectedCategoryIds.contains(category.id);
+
+                      return CheckboxListTile(
+                        value: isSelected,
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(category.name),
+                        onChanged: (value) {
+                          controller.toggleCategory(category.id, value ?? false);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Đã chọn ${controller.selectedCategoryIds.length} danh mục',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: controller.selectedCategoryIds.isEmpty ? Colors.red : Colors.green,
+                  ),
+                ),
+              ],
+            );
+          }),
           const SizedBox(height: 16),
           TextFormField(
             controller: controller.descriptionController,

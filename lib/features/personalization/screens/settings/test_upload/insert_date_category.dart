@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:shop_app/features/shop/models/category_model.dart';
+import 'package:shop_app/features/customer/models/category_model.dart';
 import 'package:shop_app/utils/popups/loaders.dart';
 
 Future<void> insertSampleCategories() async {

@@ -3,7 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_instance/src/extension_instance.dart';
 import 'package:get/get_state_manager/src/simple/get_controllers.dart';
-import 'package:shop_app/features/shop/models/reviews/reviews_model.dart';
+import 'package:shop_app/features/customer/models/reviews/reviews_model.dart';
 
 class ReviewRepository extends GetxController {
   static ReviewRepository get instance => Get.find();
@@ -12,10 +12,23 @@ class ReviewRepository extends GetxController {
 
   /// CREATE REVIEW
   Future<void> createReview(ReviewModel review) async {
-    final docId = "${review.productId}_${review.userId}";
+    final docId = '${review.productId}_${review.userId}';
     final data = review.toJson();
 
+    // Xác định Shop sở hữu sản phẩm.
+    final productDoc = await _db.collection('Products').doc(review.productId).get();
+
+    final productData = productDoc.data();
+    final shopId = (productData?['shopId'] ?? productData?['ShopId'] ?? '').toString().trim();
+
     data['createdAt'] = FieldValue.serverTimestamp();
+
+    // Trạng thái đọc riêng của Seller, không liên quan Notifications.
+    data['sellerViewed'] = false;
+
+    if (shopId.isNotEmpty) {
+      data['shopId'] = shopId;
+    }
 
     await _db.collection('Reviews').doc(docId).set(data);
   }
@@ -41,6 +54,17 @@ class ReviewRepository extends GetxController {
     print("Docs length: ${snapshot.docs.length}");
 
     return snapshot.docs.map((e) => ReviewModel.fromSnapshot(e)).toList();
+  }
+
+  /// STREAM REVIEWS BY PRODUCT
+  /// Theo dõi thay đổi đánh giá và phản hồi từ Seller theo thời gian thực.
+  Stream<List<ReviewModel>> watchReviews(String productId) {
+    return _db
+        .collection('Reviews')
+        .where('productId', isEqualTo: productId)
+        .orderBy('createdAt', descending: true)
+        .snapshots()
+        .map((snapshot) => snapshot.docs.map((doc) => ReviewModel.fromSnapshot(doc)).toList());
   }
 
   /// LIKE REVIEW

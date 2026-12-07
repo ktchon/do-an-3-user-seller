@@ -1,8 +1,8 @@
 // lib/features/shop/services/user_behavior_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:shop_app/features/shop/models/product_model.dart';
-import 'package:shop_app/features/shop/models/search/search_history_model.dart';
+import 'package:shop_app/features/customer/models/product_model.dart';
+import 'package:shop_app/features/customer/models/search/search_history_model.dart';
 
 class UserBehavior {
   final List<String> searchedKeywords;     // keywords đã tìm

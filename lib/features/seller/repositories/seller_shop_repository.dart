@@ -71,8 +71,15 @@ class SellerShopRepository {
       'shopId': shopRef.id,
       'ownerId': uid,
       'applicationId': applicationDoc.id,
+
       'name': application['shopName'] ?? '',
       'description': application['description'] ?? '',
+
+      'categoryIds': List<String>.from(application['categoryIds'] ?? const []),
+      'categories': (application['categories'] as List<dynamic>? ?? [])
+          .map((item) => Map<String, dynamic>.from(item as Map))
+          .toList(),
+
       'logo': '',
       'coverImage': '',
       'contactPhone': application['contactPhone'] ?? '',

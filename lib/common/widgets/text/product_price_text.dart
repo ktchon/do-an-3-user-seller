@@ -9,12 +9,14 @@ class ProductPriceText extends StatelessWidget {
     this.lineThrough = false,
     this.maxLines = 1,
     super.key,
+    this.isCompact = false,
+    this.isProductDetail = false,
   });
 
   final num price;
   final String currencySign;
-  final bool isLarge;
-  final bool lineThrough;
+
+  final bool lineThrough, isLarge, isCompact, isProductDetail;
   final int maxLines;
 
   @override
@@ -24,12 +26,32 @@ class ProductPriceText extends StatelessWidget {
 
     return Text(
       '$formattedPrice$currencySign',
-      style: isLarge
-          ? Theme.of(context).textTheme.headlineMedium!.apply(
-              color: Colors.red,
+      style: isProductDetail
+          ? isLarge
+                ? Theme.of(context).textTheme.headlineMedium!.apply(
+                    color: Colors.red,
+                    decoration: lineThrough ? TextDecoration.lineThrough : null,
+                  )
+                : Theme.of(context).textTheme.headlineMedium!.apply(
+                    color: Colors.grey,
+                    decoration: lineThrough ? TextDecoration.lineThrough : null,
+                  )
+          : isLarge
+          ? isCompact
+                ? Theme.of(context).textTheme.labelMedium!.apply(
+                    color: Colors.red,
+                    decoration: lineThrough ? TextDecoration.lineThrough : null,
+                  )
+                : Theme.of(context).textTheme.labelLarge!.apply(
+                    color: Colors.red,
+                    decoration: lineThrough ? TextDecoration.lineThrough : null,
+                  )
+          : isCompact
+          ? Theme.of(context).textTheme.labelLarge!.apply(
+              color: Colors.grey,
               decoration: lineThrough ? TextDecoration.lineThrough : null,
             )
-          : Theme.of(context).textTheme.titleLarge!.apply(
+          : Theme.of(context).textTheme.labelMedium!.apply(
               color: Colors.grey,
               decoration: lineThrough ? TextDecoration.lineThrough : null,
             ),

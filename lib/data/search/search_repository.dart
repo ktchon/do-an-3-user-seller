@@ -1,7 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
-import '../../../features/shop/models/product_model.dart';
+import '../../features/customer/models/product_model.dart';
 
 class SearchRepository extends GetxController {
   static SearchRepository get instance => Get.find();
@@ -18,7 +19,7 @@ class SearchRepository extends GetxController {
     try {
       final snapshot = await _db
           .collection('Products')
-          .orderBy('SearchName') 
+          .orderBy('SearchName')
           .where('SearchName', isGreaterThanOrEqualTo: searchKey)
           .where('SearchName', isLessThanOrEqualTo: '$searchKey\uf8ff')
           .limit(10)
@@ -67,11 +68,42 @@ class SearchRepository extends GetxController {
 
   // 4. Lấy Trending (Dựa trên sản phẩm bán chạy nhất - field 'Sold' trong data của bạn)
   Future<List<String>> getTrendingSearches() async {
-    final snapshot = await _db
-        .collection('Products')
-        .orderBy('Sold', descending: true)
-        .limit(6)
-        .get();
-    return snapshot.docs.map((doc) => doc['SearchName'] as String).toList();
+    try {
+      // Đọc lịch sử tìm kiếm từ tất cả Users/{userId}/SearchHistory.
+      final snapshot = await _db.collectionGroup('SearchHistory').get();
+
+      final Map<String, int> keywordCounts = {};
+      final Map<String, String> displayKeywords = {};
+
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        final keyword = (data['keyword'] ?? '').toString().trim();
+
+        if (keyword.isEmpty) continue;
+
+        final normalized = THelperFunctions.removeDiacritics(keyword.toLowerCase()).trim();
+
+        if (normalized.isEmpty) continue;
+
+        keywordCounts[normalized] = (keywordCounts[normalized] ?? 0) + 1;
+
+        // Giữ cách viết của lần xuất hiện đầu tiên.
+        displayKeywords.putIfAbsent(normalized, () => keyword);
+      }
+
+      final sortedKeywords = keywordCounts.keys.toList()
+        ..sort((a, b) {
+          final countCompare = keywordCounts[b]!.compareTo(keywordCounts[a]!);
+
+          if (countCompare != 0) return countCompare;
+
+          return a.compareTo(b);
+        });
+
+      return sortedKeywords.take(6).map((key) => displayKeywords[key]!).toList();
+    } catch (e) {
+      debugPrint('Không thể tải xu hướng tìm kiếm: $e');
+      return [];
+    }
   }
 }

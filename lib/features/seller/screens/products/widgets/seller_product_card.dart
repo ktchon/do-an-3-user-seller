@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shop_app/features/seller/models/seller_product_model.dart';
+import 'package:shop_app/utils/constants/colors.dart';
 import 'seller_product_status_badge.dart';
 
 class SellerProductCard extends StatelessWidget {
@@ -51,11 +52,11 @@ class SellerProductCard extends StatelessWidget {
     final maxPrice = _maximumPrice;
 
     return Card(
+      color: TColors.secondaryBackground,
       margin: const EdgeInsets.only(bottom: 12),
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: theme.dividerColor.withValues(alpha: 0.5)),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

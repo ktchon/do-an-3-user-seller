@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shop_app/common/widgets/custom_shapes/containers/circular_container.dart';
+import 'package:shop_app/utils/constants/colors.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 
 class ChoiceChipAttribute extends StatelessWidget {
@@ -32,7 +33,7 @@ class ChoiceChipAttribute extends StatelessWidget {
       labelPadding: isColor ? EdgeInsets.all(0) : null,
       padding: isColor ? EdgeInsets.all(0) : null,
       shape: isColor ? CircleBorder() : null,
-      backgroundColor: isColor ? THelperFunctions.getColor(text)! : null,
+      backgroundColor: isColor ? THelperFunctions.getColor(text)! : TColors.secondaryBackground,
     );
   }
 }

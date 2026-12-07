@@ -6,15 +6,24 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shop_app/utils/constants/colors.dart';
 
 import '../../models/seller_product_model.dart';
 import '../../repositories/seller_product_repository.dart';
 
 class SellerProductFormScreen extends StatefulWidget {
-  const SellerProductFormScreen({super.key, required this.shopId, required this.repository});
+  const SellerProductFormScreen({
+    super.key,
+    required this.shopId,
+    required this.repository,
+    this.product,
+  });
 
   final String shopId;
   final SellerProductRepository repository;
+  final SellerProductModel? product;
+
+  bool get isEditing => product != null;
 
   @override
   State<SellerProductFormScreen> createState() => _SellerProductFormScreenState();
@@ -26,6 +35,9 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
   final _firestore = FirebaseFirestore.instance;
   final _storage = FirebaseStorage.instance;
 
+  String? _existingThumbnailUrl;
+  final List<String> _existingGalleryUrls = [];
+
   final _titleController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _skuController = TextEditingController();
@@ -35,7 +47,7 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
   final List<_AttributeDraft> _attributes = [_AttributeDraft()];
   final List<_VariationDraft> _variations = [];
 
-  List<QueryDocumentSnapshot<Map<String, dynamic>>> _categories = [];
+  List<Map<String, String>> _categories = [];
   List<QueryDocumentSnapshot<Map<String, dynamic>>> _brands = [];
 
   String? _selectedCategoryId;
@@ -80,29 +92,16 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
     });
 
     try {
-      final results = await Future.wait([
-        _firestore.collection('Categories').get(),
-        _firestore.collection('Brands').get(),
-      ]);
+      final registeredCategories = await widget.repository.fetchRegisteredCategories(widget.shopId);
+
+      final brandsSnapshot = await _firestore.collection('Brands').get();
 
       if (!mounted) return;
 
-      final categories = results[0];
-      final brands = results[1];
-
-      _categories =
-          categories.docs.where((doc) {
-            final data = doc.data();
-            final name = (data['Name'] ?? data['name'] ?? '').toString();
-            return name.trim().isNotEmpty;
-          }).toList()..sort((a, b) {
-            final aName = (a.data()['Name'] ?? a.data()['name'] ?? '').toString();
-            final bName = (b.data()['Name'] ?? b.data()['name'] ?? '').toString();
-            return aName.compareTo(bName);
-          });
+      _categories = registeredCategories;
 
       _brands =
-          brands.docs.where((doc) {
+          brandsSnapshot.docs.where((doc) {
             final data = doc.data();
             final name = (data['Name'] ?? data['name'] ?? '').toString();
             return name.trim().isNotEmpty;
@@ -111,6 +110,8 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
             final bName = (b.data()['Name'] ?? b.data()['name'] ?? '').toString();
             return aName.compareTo(bName);
           });
+
+      _initializeEditValues();
 
       setState(() {
         _isLoadingOptions = false;
@@ -123,10 +124,6 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
         _optionsError = error.toString();
       });
     }
-  }
-
-  String _categoryName(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
-    return (doc.data()['Name'] ?? doc.data()['name'] ?? '').toString();
   }
 
   String _brandName(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
@@ -216,15 +213,16 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
 
       setState(() {
         for (final file in files) {
-          if (file.path != _thumbnailFile?.path &&
-              !existingPaths.contains(file.path) &&
-              _galleryFiles.length < 8) {
+          final alreadySelected = _galleryFiles.any((item) => item.path == file.path);
+          final totalImages = _existingGalleryUrls.length + _galleryFiles.length;
+
+          if (file.path != _thumbnailFile?.path && !alreadySelected && totalImages < 8) {
             _galleryFiles.add(file);
           }
         }
       });
 
-      if (_galleryFiles.length >= 8) {
+      if (_existingGalleryUrls.length + _galleryFiles.length >= 8) {
         Get.snackbar(
           'Hình ảnh',
           'Bạn có thể chọn tối đa 8 ảnh bổ sung.',
@@ -259,11 +257,20 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
 
     setState(() {
       variation.imageFile = null;
+      variation.existingImageUrl = '';
     });
   }
 
   void _removeGalleryImage(int index) {
-    setState(() => _galleryFiles.removeAt(index));
+    if (_isSaving) return;
+
+    setState(() {
+      if (index < _existingGalleryUrls.length) {
+        _existingGalleryUrls.removeAt(index);
+      } else {
+        _galleryFiles.removeAt(index - _existingGalleryUrls.length);
+      }
+    });
   }
 
   void _showError(String message) {
@@ -325,13 +332,24 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
       return;
     }
 
-    if (_thumbnailFile == null) {
+    if (!_categories.any((category) => category['categoryId'] == _selectedCategoryId)) {
+      _showError('Danh mục đã chọn không thuộc cửa hàng.');
+      return;
+    }
+
+    if (_thumbnailFile == null &&
+        (_existingThumbnailUrl == null || _existingThumbnailUrl!.trim().isEmpty)) {
       _showError('Vui lòng chọn ảnh đại diện sản phẩm.');
       return;
     }
 
-    if (_productType == 'single' && _galleryFiles.isEmpty) {
+    if (_productType == 'single' && _existingGalleryUrls.length + _galleryFiles.length == 0) {
       _showError('Vui lòng chọn ít nhất một ảnh bổ sung.');
+      return;
+    }
+
+    if (_productType == 'single' && _existingGalleryUrls.length + _galleryFiles.length > 8) {
+      _showError('Sản phẩm đơn chỉ được có tối đa 8 ảnh bổ sung.');
       return;
     }
 
@@ -396,6 +414,7 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
           _showError('Giá gốc của từng tổ hợp phải lớn hơn 0.');
           return;
         }
+
         if (!variantSalePrice.isFinite ||
             variantSalePrice < 0 ||
             (variantSalePrice > 0 && variantSalePrice >= variantPrice)) {
@@ -407,15 +426,23 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
           return;
         }
 
+        if (draft.imageFile == null && draft.existingImageUrl.trim().isEmpty) {
+          _showError(
+            'Vui lòng chọn ảnh cho tổ hợp '
+            '${draft.attributeValues.entries.map((e) => e.value).join(' - ')}.',
+          );
+          return;
+        }
+
         productVariations.add(
           SellerProductVariation(
-            id: 'var${index + 1}',
+            id: draft.id.isNotEmpty ? draft.id : 'var${index + 1}',
             attributeValues: draft.attributeValues,
             sku: draft.skuController.text.trim(),
             price: variantPrice,
             salePrice: variantSalePrice,
             stock: variantStock,
-            sold: 0,
+            sold: draft.sold,
           ),
         );
       }
@@ -436,69 +463,56 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
     setState(() => _isSaving = true);
 
     try {
-      // ------------------------------------------------------------
-      // 1. Tạo ID ngẫu nhiên của Firestore
-      // ------------------------------------------------------------
-
-      // Dùng cùng ID cho tài liệu Products và thư mục lưu ảnh.
-      final productRef = _firestore.collection('Products').doc();
-      final productId = productRef.id;
-
-      // ------------------------------------------------------------
-      // 2. Upload ảnh lên Firebase Storage
-      // ------------------------------------------------------------
-
-      final thumbnailUrl = await _uploadImage(
-        _thumbnailFile!,
-        productId: productId,
-        fileName: 'thumbnail.${_extension(_thumbnailFile!.name)}',
+      // Kiểm tra lại quyền sở hữu Shop và danh mục ngay trước khi upload.
+      await widget.repository.validateRegisteredCategory(
+        shopId: widget.shopId,
+        categoryId: _selectedCategoryId!,
       );
+      // Chỉnh sửa phải dùng lại ID sản phẩm để không tạo document mới.
+      final productId = widget.product?.id ?? _firestore.collection('Products').doc().id;
 
-      // ------------------------------------------------------------
-      // 2. Upload ảnh sản phẩm
-      // ------------------------------------------------------------
+      // Giữ ảnh đại diện cũ nếu người bán không chọn ảnh mới.
+      final thumbnailUrl = _thumbnailFile == null
+          ? _existingThumbnailUrl!
+          : await _uploadImage(
+              _thumbnailFile!,
+              productId: productId,
+              fileName: 'thumbnail.${_extension(_thumbnailFile!.name)}',
+            );
 
-      // Danh sách ảnh cuối cùng lưu vào trường Images.
       final imageUrls = <String>[];
 
-      // Single: upload ảnh bổ sung riêng.
-      // Variable: không upload gallery riêng.
+      // Sản phẩm đơn: giữ URL ảnh cũ và upload những ảnh mới.
       if (_productType == 'single') {
+        imageUrls.addAll(_existingGalleryUrls);
+
         for (var index = 0; index < _galleryFiles.length; index++) {
           final file = _galleryFiles[index];
 
           final imageUrl = await _uploadImage(
             file,
             productId: productId,
-            fileName: 'gallery_${index + 1}.${_extension(file.name)}',
+            fileName: 'gallery_${_existingGalleryUrls.length + index + 1}.${_extension(file.name)}',
           );
 
           imageUrls.add(imageUrl);
         }
       }
 
-      // ------------------------------------------------------------
-      // 2.1. Upload ảnh riêng cho từng tổ hợp
-      // ------------------------------------------------------------
-
-      // Dùng path của tệp làm khóa để tránh upload trùng
-      // nếu nhiều tổ hợp sử dụng cùng một ảnh.
+      // Sản phẩm phân loại: ảnh thư viện được lấy từ ảnh của từng biến thể.
       final uploadedImageUrlsByPath = <String, String>{};
-
       final uploadedVariations = <SellerProductVariation>[];
 
       for (var index = 0; index < productVariations.length; index++) {
         final variation = productVariations[index];
         final draft = selectedVariations[index];
 
-        var variationImageUrl = '';
+        var variationImageUrl = draft.existingImageUrl;
 
         if (draft.imageFile != null) {
           final imageFile = draft.imageFile!;
           final filePath = imageFile.path;
 
-          // Nếu ảnh đã được upload ở tổ hợp trước,
-          // tái sử dụng URL thay vì upload thêm.
           if (uploadedImageUrlsByPath.containsKey(filePath)) {
             variationImageUrl = uploadedImageUrlsByPath[filePath]!;
           } else {
@@ -510,12 +524,12 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
 
             uploadedImageUrlsByPath[filePath] = variationImageUrl;
           }
+        }
 
-          // Variable: Images được tạo từ ảnh các tổ hợp.
-          // Chỉ thêm URL chưa xuất hiện.
-          if (_productType == 'variable' && !imageUrls.contains(variationImageUrl)) {
-            imageUrls.add(variationImageUrl);
-          }
+        if (_productType == 'variable' &&
+            variationImageUrl.isNotEmpty &&
+            !imageUrls.contains(variationImageUrl)) {
+          imageUrls.add(variationImageUrl);
         }
 
         uploadedVariations.add(
@@ -556,58 +570,77 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
         );
       }
 
-      // ------------------------------------------------------------
-      // 4. Tạo model sản phẩm
-      // ------------------------------------------------------------
+      final oldProduct = widget.product;
 
       final product = SellerProductModel(
         id: productId,
         shopId: widget.shopId,
-
         title: _titleController.text.trim(),
         searchName: _titleController.text.trim().toLowerCase(),
         description: _descriptionController.text.trim(),
         sku: _skuController.text.trim(),
-
         price: productPrice,
         salePrice: productSalePrice,
         stock: totalStock,
-        sold: 0,
+
+        // Không đặt lại số lượng đã bán khi chỉnh sửa.
+        sold: oldProduct?.sold ?? 0,
 
         thumbnail: thumbnailUrl,
         images: imageUrls,
-
         categoryId: _selectedCategoryId!,
         brand: brand,
-
-        // Model lưu "single"/"variable".
-        // toMap() chuyển thành ProductType.single/ProductType.variable.
         productType: _productType,
-
         productAttributes: productAttributes,
         productVariations: uploadedVariations,
 
-        complementaryProductIds: const [],
+        // Form này không chỉnh sửa các sản phẩm liên quan.
+        complementaryProductIds: oldProduct?.complementaryProductIds ?? const [],
 
-        isFeatured: false,
-        approvalStatus: 'PENDING',
-        isActive: true,
-        rejectionReason: '',
+        isFeatured: oldProduct?.isFeatured ?? false,
+        approvalStatus: oldProduct?.approvalStatus ?? 'PENDING',
+        isActive: oldProduct?.isActive ?? true,
+        rejectionReason: oldProduct?.rejectionReason ?? '',
       );
 
-      // ------------------------------------------------------------
-      // 5. Ghi dữ liệu qua repository
-      // ------------------------------------------------------------
-
-      // Repository xác minh quyền sở hữu Shop, kiểm tra dữ liệu
-      // và ghi vào đúng document ID đã dùng để upload ảnh.
-      await widget.repository.createProduct(product);
+      if (widget.isEditing) {
+        // Chỉ gửi các trường Seller được phép chỉnh sửa.
+        // Không gửi Sold, IsFeatured, approvalStatus, isActive,
+        // rejectionReason hoặc các timestamp hệ thống.
+        await widget.repository.updateProduct(
+          productId: product.id,
+          shopId: widget.shopId,
+          data: {
+            'title': product.title,
+            'searchName': product.searchName,
+            'description': product.description,
+            'sku': product.sku,
+            'price': product.price,
+            'salePrice': product.salePrice,
+            'stock': product.stock,
+            'thumbnail': product.thumbnail,
+            'images': product.images,
+            'categoryId': product.categoryId,
+            'brand': product.brand?.toLegacyMap(),
+            'productType': product.productType,
+            'productAttributes': product.productAttributes
+                .map((item) => item.toLegacyMap())
+                .toList(),
+            'productVariations': product.productVariations
+                .map((item) => item.toLegacyMap())
+                .toList(),
+            'complementaryProductIds': product.complementaryProductIds,
+          },
+        );
+      } else {
+        await widget.repository.createProduct(product);
+      }
 
       if (!mounted) return;
 
       Get.snackbar(
-        'Đã gửi sản phẩm',
-        'Sản phẩm đang chờ Admin phê duyệt.',
+        widget.isEditing ? 'Đã cập nhật sản phẩm' : 'Đã gửi sản phẩm',
+        widget.isEditing ? 'Thông tin sản phẩm đã được lưu.' : 'Sản phẩm đang chờ Admin phê duyệt.',
         snackPosition: SnackPosition.BOTTOM,
       );
 
@@ -675,7 +708,11 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
     if (_categories.isEmpty) {
       return const Padding(
         padding: EdgeInsets.only(bottom: 16),
-        child: Text('Chưa có danh mục. Vui lòng kiểm tra collection Categories.'),
+        child: Text(
+          'Cửa hàng chưa có danh mục gốc hợp lệ. '
+          'Vui lòng kiểm tra hồ sơ đăng ký danh mục kinh doanh.',
+          style: TextStyle(color: Colors.red),
+        ),
       );
     }
 
@@ -688,14 +725,32 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
           labelText: 'Danh mục *',
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
         ),
-        items: _categories.map((doc) {
+        items: _categories.map((category) {
           return DropdownMenuItem<String>(
-            value: doc.id,
-            child: Text(_categoryName(doc), overflow: TextOverflow.ellipsis),
+            value: category['categoryId'],
+            child: Text(category['categoryName'] ?? '', overflow: TextOverflow.ellipsis),
           );
         }).toList(),
-        validator: (value) => value == null ? 'Vui lòng chọn danh mục.' : null,
-        onChanged: _isSaving ? null : (value) => setState(() => _selectedCategoryId = value),
+        validator: (value) {
+          if (value == null || value.isEmpty) {
+            return 'Vui lòng chọn danh mục.';
+          }
+
+          final isAllowed = _categories.any((category) => category['categoryId'] == value);
+
+          if (!isAllowed) {
+            return 'Danh mục không thuộc cửa hàng.';
+          }
+
+          return null;
+        },
+        onChanged: _isSaving
+            ? null
+            : (value) {
+                setState(() {
+                  _selectedCategoryId = value;
+                });
+              },
       ),
     );
   }
@@ -743,41 +798,44 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.grey.shade300),
               ),
-              child: _thumbnailFile == null
-                  ? const Column(
+              child: _thumbnailFile != null
+                  ? FutureBuilder<Uint8List>(
+                      future: _thumbnailFile!.readAsBytes(),
+                      builder: (context, snapshot) {
+                        if (!snapshot.hasData) {
+                          return const Center(child: CircularProgressIndicator());
+                        }
+
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Image.memory(
+                            snapshot.data!,
+                            width: double.infinity,
+                            height: 190,
+                            fit: BoxFit.contain,
+                          ),
+                        );
+                      },
+                    )
+                  : (_existingThumbnailUrl != null && _existingThumbnailUrl!.trim().isNotEmpty)
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.network(
+                        _existingThumbnailUrl!,
+                        width: double.infinity,
+                        height: 190,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) =>
+                            const Center(child: Icon(Icons.broken_image_outlined)),
+                      ),
+                    )
+                  : const Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(Icons.add_photo_alternate_outlined, size: 42),
                         SizedBox(height: 8),
                         Text('Chạm để chọn ảnh đại diện'),
                       ],
-                    )
-                  : ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.network(
-                        // Không dùng Image.network với tệp local.
-                        // Ảnh được hiển thị bằng Image.memory bên dưới.
-                        '',
-                        errorBuilder: (_, __, ___) => FutureBuilder<Uint8List>(
-                          future: _thumbnailFile!.readAsBytes(),
-                          builder: (context, snapshot) {
-                            if (snapshot.connectionState == ConnectionState.waiting) {
-                              return const Center(child: CircularProgressIndicator());
-                            }
-
-                            if (snapshot.hasError || !snapshot.hasData) {
-                              return const Center(child: Text('Không thể hiển thị ảnh xem trước.'));
-                            }
-
-                            return Image.memory(
-                              snapshot.data!,
-                              width: double.infinity,
-                              height: 190,
-                              fit: BoxFit.contain,
-                            );
-                          },
-                        ),
-                      ),
                     ),
             ),
           ),
@@ -785,7 +843,14 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                onPressed: _isSaving ? null : () => setState(() => _thumbnailFile = null),
+                onPressed: _isSaving
+                    ? null
+                    : () {
+                        setState(() {
+                          _thumbnailFile = null;
+                          _existingThumbnailUrl = null;
+                        });
+                      },
                 icon: const Icon(Icons.delete_outline),
                 label: const Text('Bỏ ảnh đại diện'),
               ),
@@ -796,6 +861,8 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
   }
 
   Widget _buildGalleryPicker() {
+    final totalImages = _existingGalleryUrls.length + _galleryFiles.length;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -805,18 +872,18 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
               child: Text('Ảnh bổ sung *', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
             TextButton.icon(
-              onPressed: _isSaving ? null : _pickGalleryImages,
+              onPressed: _isSaving || totalImages >= 8 ? null : _pickGalleryImages,
               icon: const Icon(Icons.add_photo_alternate_outlined),
               label: const Text('Chọn ảnh'),
             ),
           ],
         ),
         Text(
-          'Chọn từ 1 đến 8 ảnh bổ sung.',
+          'Đã chọn $totalImages/8 ảnh bổ sung.',
           style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
         ),
         const SizedBox(height: 10),
-        if (_galleryFiles.isEmpty)
+        if (totalImages == 0)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(18),
@@ -830,8 +897,8 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
           Wrap(
             spacing: 10,
             runSpacing: 10,
-            children: List.generate(_galleryFiles.length, (index) {
-              final file = _galleryFiles[index];
+            children: List.generate(totalImages, (index) {
+              final isExisting = index < _existingGalleryUrls.length;
 
               return SizedBox(
                 width: 100,
@@ -839,18 +906,25 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    FutureBuilder<Uint8List>(
-                      future: file.readAsBytes(),
-                      builder: (context, snapshot) {
-                        if (!snapshot.hasData) {
-                          return const Center(child: CircularProgressIndicator());
-                        }
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: isExisting
+                          ? Image.network(
+                              _existingGalleryUrls[index],
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+                            )
+                          : FutureBuilder<Uint8List>(
+                              future: _galleryFiles[index - _existingGalleryUrls.length]
+                                  .readAsBytes(),
+                              builder: (context, snapshot) {
+                                if (!snapshot.hasData) {
+                                  return const Center(child: CircularProgressIndicator());
+                                }
 
-                        return ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Image.memory(snapshot.data!, fit: BoxFit.cover),
-                        );
-                      },
+                                return Image.memory(snapshot.data!, fit: BoxFit.cover);
+                              },
+                            ),
                     ),
                     Positioned(
                       top: 2,
@@ -874,7 +948,14 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Thêm sản phẩm')),
+      appBar: AppBar(
+        backgroundColor: TColors.primarySeller,
+        iconTheme: IconThemeData(color: Colors.white),
+        title: Text(
+          widget.isEditing ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+        ),
+      ),
       body: SafeArea(
         child: _isLoadingOptions
             ? const Center(child: CircularProgressIndicator())
@@ -995,7 +1076,7 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
                                   Text('Đang tải ảnh và lưu...'),
                                 ],
                               )
-                            : const Text('Gửi sản phẩm để phê duyệt'),
+                            : Text(widget.isEditing ? 'Lưu thay đổi' : 'Gửi sản phẩm để phê duyệt'),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -1005,6 +1086,15 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                     ),
+                    if (!widget.isEditing) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Sản phẩm mới sẽ chờ Admin phê duyệt. '
+                        'Seller không thể tự phê duyệt sản phẩm của mình.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1027,17 +1117,16 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
           DropdownMenuItem(value: 'single', child: Text('Sản phẩm đơn')),
           DropdownMenuItem(value: 'variable', child: Text('Sản phẩm có phân loại')),
         ],
-        onChanged: _isSaving
+        onChanged: (_isSaving || widget.isEditing)
             ? null
             : (value) {
                 if (value == null || value == _productType) return;
 
                 setState(() {
                   _productType = value;
-
-                  // Ảnh bổ sung chỉ áp dụng cho sản phẩm đơn.
-                  // Không giữ lại ảnh cũ khi chuyển loại sản phẩm.
                   _galleryFiles.clear();
+                  _existingGalleryUrls.clear();
+                  _clearVariations();
                 });
               },
       ),
@@ -1116,9 +1205,12 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
     }
 
     final rebuilt = <_VariationDraft>[];
+
     for (final combo in combinations) {
       final key = _combinationKey(combo);
-      rebuilt.add(oldByKey.remove(key) ?? _VariationDraft(combo));
+      final existingVariation = oldByKey.remove(key);
+
+      rebuilt.add(existingVariation ?? _VariationDraft(combo, enabled: !widget.isEditing));
     }
     for (final removed in oldByKey.values) {
       removed.dispose();
@@ -1209,10 +1301,7 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Ảnh riêng của tổ hợp (không bắt buộc)',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
+          const Text('Ảnh riêng của tổ hợp *', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -1226,17 +1315,12 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
                   border: Border.all(color: Colors.grey.shade300),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: imageFile == null
-                    ? Icon(Icons.image_outlined, size: 36, color: Colors.grey.shade500)
-                    : FutureBuilder<Uint8List>(
+                child: imageFile != null
+                    ? FutureBuilder<Uint8List>(
                         future: imageFile.readAsBytes(),
                         builder: (context, snapshot) {
-                          if (snapshot.connectionState == ConnectionState.waiting) {
+                          if (!snapshot.hasData) {
                             return const Center(child: CircularProgressIndicator());
-                          }
-
-                          if (snapshot.hasError || !snapshot.hasData) {
-                            return const Icon(Icons.broken_image_outlined, color: Colors.red);
                           }
 
                           return Image.memory(
@@ -1246,7 +1330,16 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
                             height: 100,
                           );
                         },
-                      ),
+                      )
+                    : variation.existingImageUrl.isNotEmpty
+                    ? Image.network(
+                        variation.existingImageUrl,
+                        fit: BoxFit.cover,
+                        width: 100,
+                        height: 100,
+                        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+                      )
+                    : Icon(Icons.image_outlined, size: 36, color: Colors.grey.shade500),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1256,9 +1349,13 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
                     OutlinedButton.icon(
                       onPressed: _isSaving ? null : () => _pickVariationImage(variation),
                       icon: const Icon(Icons.photo_library_outlined),
-                      label: Text(imageFile == null ? 'Chọn ảnh' : 'Đổi ảnh'),
+                      label: Text(
+                        imageFile != null || variation.existingImageUrl.isNotEmpty
+                            ? 'Đổi ảnh'
+                            : 'Chọn ảnh',
+                      ),
                     ),
-                    if (imageFile != null)
+                    if (imageFile != null || variation.existingImageUrl.isNotEmpty)
                       TextButton.icon(
                         onPressed: _isSaving ? null : () => _removeVariationImage(variation),
                         icon: const Icon(Icons.delete_outline, color: Colors.red),
@@ -1384,6 +1481,72 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
       ],
     );
   }
+
+  void _initializeEditValues() {
+    final product = widget.product;
+    if (product == null) return;
+
+    _titleController.text = product.title;
+    _descriptionController.text = product.description;
+    _skuController.text = product.sku;
+    _priceController.text = product.price.toString();
+    _salePriceController.text = product.salePrice > 0 ? product.salePrice.toString() : '';
+    _stockController.text = product.stock.toString();
+
+    _selectedCategoryId = _categories.any((category) => category['id'] == product.categoryId)
+        ? product.categoryId
+        : null;
+
+    if (product.brand != null) {
+      final brandDoc = _brands.firstWhereOrNull(
+        (doc) =>
+            doc.id == product.brand!.id || (doc.data()['Id'] ?? '').toString() == product.brand!.id,
+      );
+
+      _selectedBrandId = brandDoc?.id;
+    }
+
+    _existingThumbnailUrl = product.thumbnail;
+    _existingGalleryUrls
+      ..clear()
+      ..addAll(product.images);
+
+    _productType = product.productType;
+
+    for (final attribute in _attributes) {
+      attribute.dispose();
+    }
+    _attributes.clear();
+
+    if (product.productAttributes.isEmpty) {
+      _attributes.add(_AttributeDraft());
+    } else {
+      for (final item in product.productAttributes) {
+        final draft = _AttributeDraft();
+        draft.nameController.text = item.name;
+        draft.valuesController.text = item.values.join(', ');
+        _attributes.add(draft);
+      }
+    }
+
+    _clearVariations();
+
+    for (final item in product.productVariations) {
+      final draft = _VariationDraft(
+        item.attributeValues,
+        id: item.id,
+        existingImageUrl: item.image,
+        sold: item.sold,
+      );
+
+      draft.skuController.text = item.sku;
+      draft.priceController.text = item.price.toString();
+      draft.salePriceController.text = item.salePrice > 0 ? item.salePrice.toString() : '';
+      draft.stockController.text = item.stock.toString();
+
+      _variations.add(draft);
+    }
+  }
 }
 
 class _AttributeDraft {
@@ -1397,13 +1560,22 @@ class _AttributeDraft {
 }
 
 class _VariationDraft {
-  _VariationDraft(Map<String, String> values)
-    : attributeValues = Map<String, String>.unmodifiable(values);
+  _VariationDraft(
+    Map<String, String> values, {
+    this.id = '',
+    this.existingImageUrl = '',
+    this.sold = 0,
+    this.enabled = true,
+  }) : attributeValues = Map<String, String>.unmodifiable(values);
 
   final Map<String, String> attributeValues;
 
-  bool enabled = true;
+  final String id;
+  final int sold;
 
+  String existingImageUrl;
+
+  bool enabled;
   XFile? imageFile;
 
   final TextEditingController skuController = TextEditingController();

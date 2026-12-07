@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:get/get.dart';
-import 'package:shop_app/features/shop/models/coupon/coupon_model.dart';
+import 'package:shop_app/features/customer/models/coupon/coupon_model.dart';
 import 'package:shop_app/utils/helpers/discount_calculator.dart';
 
 class CouponService extends GetxController {

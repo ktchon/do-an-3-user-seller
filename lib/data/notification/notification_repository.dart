@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:shop_app/features/shop/models/notification/notification_model.dart';
+import 'package:shop_app/features/customer/models/notification/notification_model.dart';
 
 class NotificationRepository {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
@@ -136,6 +136,9 @@ class NotificationRepository {
     required String title,
     required String body,
     String? image,
+    String? shopId,
+    String? parentOrderId,
+    String? orderCollection,
   }) async {
     await createNotification(
       AppNotification(
@@ -148,7 +151,13 @@ class NotificationRepository {
         image: image,
         isRead: false,
         createdAt: DateTime.now(),
-        data: {'orderId': orderId},
+        data: {
+          'orderId': orderId,
+          if (shopId != null && shopId.isNotEmpty) 'shopId': shopId,
+          if (parentOrderId != null && parentOrderId.isNotEmpty) 'parentOrderId': parentOrderId,
+          if (orderCollection != null && orderCollection.isNotEmpty)
+            'orderCollection': orderCollection,
+        },
       ),
     );
   }
@@ -239,7 +248,7 @@ class NotificationRepository {
         image: senderAvatar,
         isRead: false,
         createdAt: DateTime.now(),
-        data: {'chatId': chatId},
+        data: {'conversationId': chatId, 'chatId': chatId},
       ),
     );
   }

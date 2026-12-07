@@ -6,10 +6,9 @@ import 'package:shop_app/common/widgets/products/favourite_icon/favourite_icon.d
 import 'package:shop_app/common/widgets/text/brand_title_text_with_verified_icon.dart';
 import 'package:shop_app/common/widgets/text/product_price_text.dart';
 import 'package:shop_app/common/widgets/text/product_title_text.dart';
-import 'package:shop_app/features/shop/controllers/products/product_controller.dart';
-import 'package:shop_app/features/shop/models/product_model.dart';
-import 'package:shop_app/features/shop/screens/product-details/product_detail.dart';
-import 'package:shop_app/utils/constants/enums.dart';
+import 'package:shop_app/features/customer/controllers/products/product_controller.dart';
+import 'package:shop_app/features/customer/models/product_model.dart';
+import 'package:shop_app/features/customer/screens/product-details/product_detail.dart';
 import 'package:shop_app/utils/helpers/emulator_helper.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 import 'package:shop_app/utils/constants/colors.dart';
@@ -118,9 +117,13 @@ class ProductCardVartical extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       ProductTitleText(text: product.title),
-                      const SizedBox(height: 6),
-                      BrandTitleWithVerifiedIcon(title: product.brand?.name ?? ''),
                       const SizedBox(height: 8),
+                      BrandTitleWithVerifiedIcon(
+                        title: product.brand?.name ?? '',
+                        product: product,
+                      ),
+                      const SizedBox(height: 6),
+
                       if (salePercentage != null)
                         ProductPriceText(price: originalPrice, isLarge: false, lineThrough: true),
 

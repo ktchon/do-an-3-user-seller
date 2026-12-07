@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shop_app/common/widgets/custom_shapes/containers/rounded_container.dart';
-import 'package:shop_app/features/shop/controllers/coupon/coupon_controller.dart';
+import 'package:shop_app/features/customer/controllers/coupon/coupon_controller.dart';
 import 'package:shop_app/utils/constants/colors.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 

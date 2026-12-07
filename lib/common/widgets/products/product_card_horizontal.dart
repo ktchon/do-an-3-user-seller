@@ -5,9 +5,9 @@ import 'package:shop_app/common/widgets/products/favourite_icon/favourite_icon.d
 import 'package:shop_app/common/widgets/text/brand_title_text_with_verified_icon.dart';
 import 'package:shop_app/common/widgets/text/product_price_text.dart';
 import 'package:shop_app/common/widgets/text/product_title_text.dart';
-import 'package:shop_app/features/shop/controllers/products/product_controller.dart';
-import 'package:shop_app/features/shop/models/product_model.dart';
-import 'package:shop_app/features/shop/screens/product-details/product_detail.dart';
+import 'package:shop_app/features/customer/controllers/products/product_controller.dart';
+import 'package:shop_app/features/customer/models/product_model.dart';
+import 'package:shop_app/features/customer/screens/product-details/product_detail.dart';
 import 'package:shop_app/utils/constants/enums.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 import 'package:shop_app/utils/constants/colors.dart';
@@ -94,7 +94,10 @@ class ProductCardHorizontal extends StatelessWidget {
                       children: [
                         ProductTitleText(text: product.title, maxLines: 2),
                         const SizedBox(height: 4),
-                        BrandTitleWithVerifiedIcon(title: product.brand?.name ?? ''),
+                        BrandTitleWithVerifiedIcon(
+                          title: product.brand?.name ?? '',
+                          product: product,
+                        ),
                         const SizedBox(height: 10),
                         if (product.productType == ProductType.single.toString() &&
                             product.salePrice > 0)

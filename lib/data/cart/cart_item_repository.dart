@@ -2,7 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_instance/src/extension_instance.dart';
-import 'package:shop_app/features/shop/models/cart_item_model.dart';
+import 'package:shop_app/features/customer/models/cart_item_model.dart';
 
 class CartRepository {
   static CartRepository get instance => Get.find();

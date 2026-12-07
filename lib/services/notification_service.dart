@@ -1,7 +1,19 @@
+import 'dart:convert';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get/get.dart';
-import 'package:shop_app/features/shop/screens/order/order.dart';
+import 'package:shop_app/data/orders/order_repository.dart';
+import 'package:shop_app/features/chat/screens/chat_conversation_screen.dart';
+import 'package:shop_app/features/customer/screens/order/order.dart';
+import 'package:shop_app/features/customer/screens/order/order_detail.dart';
+import 'package:shop_app/features/customer/screens/product_reviews/product_reviews_rating.dart';
+import 'package:shop_app/features/seller/screens/dashboard/seller_dashboard_screen.dart';
+import 'package:shop_app/features/seller/screens/notifications/seller_notification_screen.dart';
+import 'package:shop_app/features/seller/screens/shop_follow/seller_follower_detail_screen.dart';
 import 'package:shop_app/navigation_menu.dart';
 
 @pragma('vm:entry-point')
@@ -115,34 +127,143 @@ class NotificationService {
           presentSound: true,
         ),
       ),
-      payload: message.data.entries.map((e) => '${e.key}=${e.value}').join('|'),
+      payload: jsonEncode(message.data),
     );
   }
 
   void _handlePayload(String payload) {
     if (payload.isEmpty) return;
-    final Map<String, dynamic> data = {};
-    for (final part in payload.split('|')) {
-      final kv = part.split('=');
-      if (kv.length == 2) data[kv[0]] = kv[1];
+
+    try {
+      final decoded = jsonDecode(payload);
+
+      if (decoded is Map) {
+        _navigateFromData(Map<String, dynamic>.from(decoded));
+      }
+    } catch (e) {
+      print('[NotificationService] Invalid notification payload: $e');
+
+      // Payload cũ có dạng key=value|key=value.
+      final data = <String, dynamic>{};
+
+      for (final part in payload.split('|')) {
+        final separatorIndex = part.indexOf('=');
+
+        if (separatorIndex <= 0) continue;
+
+        final key = part.substring(0, separatorIndex);
+        final value = part.substring(separatorIndex + 1);
+
+        data[key] = value;
+      }
+
+      if (data.isNotEmpty) {
+        _navigateFromData(data);
+      }
     }
-    _navigateFromData(data);
   }
 
   /// Navigation trực tiếp — không dùng named routes
-  void _navigateFromData(Map<String, dynamic> data) {
-    final type = data['type'];
+  Future<void> _navigateFromData(Map<String, dynamic> data) async {
+    final type = (data['type'] ?? '').toString();
+    final orderId = (data['orderId'] ?? '').toString().trim();
+
+    final recipientRole = (data['recipientRole'] ?? '').toString().toUpperCase();
+
+    if (recipientRole == 'SELLER') {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+
+      if (uid == null) return;
+
+      final subtype = (data['subtype'] ?? '').toString();
+
+      // Đưa ứng dụng về giao diện Seller.
+      Get.offAll(() => const SellerDashboardScreen());
+
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      if (subtype == 'new_follower') {
+        final customerId = (data['customerId'] ?? '').toString().trim();
+
+        if (customerId.isNotEmpty) {
+          Get.to(() => SellerFollowerDetailScreen(customerId: customerId));
+        }
+
+        return;
+      }
+
+      // Đơn hàng và trạng thái duyệt sản phẩm:
+      // mở màn hình danh sách thông báo, không mở chi tiết đơn/sản phẩm.
+      Get.to(() => const SellerNotificationScreen());
+      return;
+    }
+
     switch (type) {
       case 'order':
       case 'review':
-        // Mở OrderScreen — tự load đơn hàng của user
-        Get.to(() => OrderScreen());
+        final subtype = (data['subtype'] ?? '').toString();
+
+        if (subtype == 'seller_reply') {
+          final productId = (data['productId'] ?? '').toString().trim();
+          final reviewId = (data['reviewId'] ?? '').toString().trim();
+
+          if (productId.isNotEmpty && reviewId.isNotEmpty) {
+            Get.to(() => ProductReviewsRating(productId: productId, reviewId: reviewId));
+          } else {
+            Get.offAll(() => NavigationMenu());
+          }
+          return;
+        }
+
+        Get.offAll(() => NavigationMenu());
+        return;
+
+      case 'chat':
+        final conversationId = (data['conversationId'] ?? data['chatId'] ?? '').toString().trim();
+
+        if (conversationId.isEmpty) {
+          Get.offAll(() => NavigationMenu());
+          return;
+        }
+
+        try {
+          final uid = FirebaseAuth.instance.currentUser?.uid;
+
+          if (uid == null) {
+            Get.offAll(() => NavigationMenu());
+            return;
+          }
+
+          final snapshot = await FirebaseFirestore.instance
+              .collection('Conversations')
+              .doc(conversationId)
+              .get();
+
+          if (!snapshot.exists) {
+            Get.offAll(() => NavigationMenu());
+            return;
+          }
+
+          final conversation = snapshot.data()!;
+          final sellerId = (conversation['sellerId'] ?? '').toString();
+          final customerId = (conversation['customerId'] ?? '').toString();
+
+          final isSeller = uid == sellerId;
+
+          if (!isSeller && uid != customerId) {
+            Get.offAll(() => NavigationMenu());
+            return;
+          }
+
+          Get.to(() => ChatConversationScreen(conversationId: conversationId, isSeller: isSeller));
+        } catch (error) {
+          debugPrint('[NotificationService] Cannot open chat: $error');
+          Get.offAll(() => NavigationMenu());
+        }
         break;
       case 'promo':
       case 'personal':
-      case 'chat':
       default:
-        // Về trang chủ (NavigationMenu)
         Get.offAll(() => NavigationMenu());
         break;
     }

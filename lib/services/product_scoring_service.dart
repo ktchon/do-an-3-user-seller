@@ -1,6 +1,6 @@
 // lib/features/shop/services/product_scoring_service.dart
 import 'dart:math';
-import 'package:shop_app/features/shop/models/product_model.dart';
+import 'package:shop_app/features/customer/models/product_model.dart';
 import 'user_behavior_service.dart';
 
 class ProductScoringService {

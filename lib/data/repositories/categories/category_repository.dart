@@ -1,7 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
-import 'package:shop_app/features/shop/models/category_model.dart';
+import 'package:shop_app/features/customer/models/category_model.dart';
 import 'package:shop_app/utils/exceptions/firebase_exceptions.dart';
 import 'package:shop_app/utils/exceptions/platform_exceptions.dart';
 

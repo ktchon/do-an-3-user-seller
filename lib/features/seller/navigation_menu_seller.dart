@@ -1,14 +1,22 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
+import 'package:shop_app/features/chat/controllers/chat_controller.dart';
+import 'package:shop_app/features/seller/models/seller_product_model.dart';
 
 import 'package:shop_app/features/seller/repositories/seller_product_repository.dart';
+import 'package:shop_app/features/seller/screens/ai_business/seller_ai_business_screen.dart';
+import 'package:shop_app/features/seller/screens/chat/seller_chat_inbox_screen.dart';
 import 'package:shop_app/features/seller/screens/dashboard/seller_dashboard_screen.dart';
+import 'package:shop_app/features/seller/screens/order/seller_orders_screen.dart';
 import 'package:shop_app/features/seller/screens/products/seller_products_screen.dart';
 import 'package:shop_app/features/seller/screens/products/seller_product_form_screen.dart';
 import 'package:shop_app/features/seller/screens/shop_profile/seller_shop_profile_screen.dart';
+import 'package:shop_app/features/seller/services/seller_presence_service.dart';
 import 'package:shop_app/utils/constants/colors.dart';
 
 class NavigationMenuSeller extends StatefulWidget {
@@ -22,6 +30,7 @@ class _NavigationMenuSellerState extends State<NavigationMenuSeller> {
   static const Color _primary = TColors.primarySeller;
 
   late final SellerNavigationController controller;
+  late final ChatController chatController;
 
   double _right = 16;
   double _bottom = 20;
@@ -33,6 +42,21 @@ class _NavigationMenuSellerState extends State<NavigationMenuSeller> {
     controller = Get.isRegistered<SellerNavigationController>()
         ? Get.find<SellerNavigationController>()
         : Get.put(SellerNavigationController());
+
+    chatController = Get.isRegistered<ChatController>()
+        ? Get.find<ChatController>()
+        : Get.put(ChatController());
+
+    SellerPresenceService.instance.start();
+
+    // Theo dõi inbox độc lập với Customer inbox.
+    chatController.watchSellerInbox();
+  }
+
+  @override
+  void dispose() {
+    SellerPresenceService.instance.stop();
+    super.dispose();
   }
 
   @override
@@ -48,12 +72,14 @@ class _NavigationMenuSellerState extends State<NavigationMenuSeller> {
               if (states.contains(WidgetState.selected)) {
                 return const IconThemeData(color: _primary);
               }
+
               return IconThemeData(color: Colors.grey.shade600);
             }),
             labelTextStyle: WidgetStateProperty.resolveWith((states) {
               if (states.contains(WidgetState.selected)) {
                 return const TextStyle(color: _primary, fontWeight: FontWeight.w600, fontSize: 12);
               }
+
               return TextStyle(
                 color: Colors.grey.shade600,
                 fontWeight: FontWeight.normal,
@@ -71,9 +97,21 @@ class _NavigationMenuSellerState extends State<NavigationMenuSeller> {
             },
             destinations: [
               _buildDestination(icon: Iconsax.category_copy, label: 'Tổng quan'),
-              _buildDestination(icon: Iconsax.box_copy, label: 'Sản phẩm'),
-              _buildDestination(icon: Iconsax.receipt_2_copy, label: 'Đơn hàng'),
-              _buildDestination(icon: Iconsax.message_copy, label: 'Tin nhắn'),
+              _buildDestination(
+                icon: Iconsax.box_copy,
+                label: 'Sản phẩm',
+                notificationBadgeCount: controller.unreadProductNotificationCount,
+              ),
+              _buildDestination(
+                icon: Iconsax.receipt_2_copy,
+                label: 'Đơn hàng',
+                notificationBadgeCount: controller.unreadOrderNotificationCount,
+              ),
+              _buildDestination(
+                icon: Iconsax.message_copy,
+                label: 'Tin nhắn',
+                showMessageBadge: true,
+              ),
               _buildDestination(icon: Iconsax.shop_copy, label: 'Hồ sơ'),
             ],
           ),
@@ -89,6 +127,7 @@ class _NavigationMenuSellerState extends State<NavigationMenuSeller> {
             fit: StackFit.expand,
             children: [
               Obx(() => controller.screens[controller.selectedIndex.value]),
+
               Positioned(
                 right: _right.clamp(8.0, maxRight).toDouble(),
                 bottom: _bottom.clamp(8.0, maxBottom).toDouble(),
@@ -100,22 +139,20 @@ class _NavigationMenuSellerState extends State<NavigationMenuSeller> {
                       _bottom = (_bottom - details.delta.dy).clamp(8.0, maxBottom).toDouble();
                     });
                   },
+
                   onTap: () {
                     Get.to(
-                      () => Container(color: Colors.green),
-                      // TODO: thay bằng SellerAiBusinessScreen().
+                      () => const SellerAiBusinessScreen(),
+                      transition: Transition.rightToLeft,
+                      duration: const Duration(milliseconds: 250),
                     );
                   },
-                  child: Material(
-                    color: _primary,
-                    elevation: 5,
-                    shadowColor: Colors.black.withValues(alpha: 0.20),
-                    shape: const CircleBorder(),
-                    child: const SizedBox(
-                      width: 56,
-                      height: 56,
-                      child: Icon(Iconsax.magic_star, color: Colors.white, size: 27),
-                    ),
+
+                  child: Image.asset(
+                    'assets/logo/ai_assistant.png',
+                    width: 68,
+                    height: 68,
+                    fit: BoxFit.cover,
                   ),
                 ),
               ),
@@ -126,13 +163,103 @@ class _NavigationMenuSellerState extends State<NavigationMenuSeller> {
     );
   }
 
-  NavigationDestination _buildDestination({required IconData icon, required String label}) {
-    return NavigationDestination(icon: Icon(icon), selectedIcon: Icon(icon), label: label);
+  NavigationDestination _buildDestination({
+    required IconData icon,
+    required String label,
+    bool showMessageBadge = false,
+    RxInt? notificationBadgeCount,
+  }) {
+    Widget buildIcon() {
+      if (showMessageBadge) {
+        return _buildMessageDestinationIcon(icon);
+      }
+
+      if (notificationBadgeCount != null) {
+        return _buildNotificationDestinationIcon(icon, notificationBadgeCount);
+      }
+
+      return Icon(icon);
+    }
+
+    return NavigationDestination(icon: buildIcon(), selectedIcon: buildIcon(), label: label);
+  }
+
+  Widget _buildMessageDestinationIcon(IconData icon) {
+    return Obx(() {
+      final unreadCount = chatController.totalSellerUnreadCount;
+
+      return Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(icon),
+
+          if (unreadCount > 0)
+            Positioned(
+              top: -5,
+              right: -8,
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                decoration: const BoxDecoration(color: Color(0xFFDC2626), shape: BoxShape.circle),
+                child: Text(
+                  unreadCount > 99 ? '99+' : '$unreadCount',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    });
+  }
+
+  Widget _buildNotificationDestinationIcon(IconData icon, RxInt unreadCount) {
+    return Obx(() {
+      return _buildBadgeIcon(icon, unreadCount.value);
+    });
+  }
+
+  Widget _buildBadgeIcon(IconData icon, int unreadCount) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Icon(icon),
+
+        if (unreadCount > 0)
+          Positioned(
+            top: -5,
+            right: -8,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              decoration: const BoxDecoration(color: Color(0xFFDC2626), shape: BoxShape.circle),
+              child: Text(
+                unreadCount > 99 ? '99+' : '$unreadCount',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
 
 class SellerNavigationController extends GetxController {
   final RxInt selectedIndex = 0.obs;
+
+  final RxInt unreadOrderNotificationCount = 0.obs;
+  final RxInt unreadProductNotificationCount = 0.obs;
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _notificationSubscription;
 
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -143,6 +270,62 @@ class SellerNavigationController extends GetxController {
   );
 
   late final Future<String> _shopIdFuture = _loadShopId();
+
+  @override
+  void onInit() {
+    super.onInit();
+    _watchSellerNotificationCounts();
+  }
+
+  void _watchSellerNotificationCounts() {
+    final user = _auth.currentUser;
+
+    if (user == null) {
+      debugPrint('[SellerNotification] Seller chưa đăng nhập.');
+      return;
+    }
+
+    _notificationSubscription = _firestore
+        .collection('Notifications')
+        .where('userId', isEqualTo: user.uid)
+        .where('isRead', isEqualTo: false)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            var orderCount = 0;
+            var productCount = 0;
+
+            for (final doc in snapshot.docs) {
+              final data = doc.data();
+              final type = data['type']?.toString();
+
+              if (type == 'order') {
+                orderCount++;
+              } else if (type == 'product') {
+                productCount++;
+              }
+            }
+
+            unreadOrderNotificationCount.value = orderCount;
+            unreadProductNotificationCount.value = productCount;
+
+            debugPrint(
+              '[SellerNotification] '
+              'Unread orders: $orderCount, '
+              'unread products: $productCount',
+            );
+          },
+          onError: (error) {
+            debugPrint('[SellerNotification] Watch notification error: $error');
+          },
+        );
+  }
+
+  @override
+  void onClose() {
+    _notificationSubscription?.cancel();
+    super.onClose();
+  }
 
   Future<String> _loadShopId() async {
     final user = _auth.currentUser;
@@ -210,6 +393,34 @@ class SellerNavigationController extends GetxController {
     }
   }
 
+  Future<void> _openEditProduct(SellerProductModel product) async {
+    try {
+      final shopId = await _shopIdFuture;
+
+      if (product.shopId != shopId) {
+        throw StateError('Sản phẩm không thuộc cửa hàng hiện tại.');
+      }
+
+      final result = await Get.to<bool>(
+        () => SellerProductFormScreen(
+          shopId: shopId,
+          repository: _productRepository,
+          product: product,
+        ),
+      );
+
+      if (result == true) {
+        selectedIndex.refresh();
+      }
+    } catch (error) {
+      Get.snackbar(
+        'Không thể mở chỉnh sửa sản phẩm',
+        error.toString(),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    }
+  }
+
   late final List<Widget> screens = [
     const SellerDashboardScreen(),
     FutureBuilder<String>(
@@ -250,18 +461,33 @@ class SellerNavigationController extends GetxController {
         return SellerProductsScreen(
           shopId: snapshot.data!,
           onAddProduct: _openAddProduct,
-          onOpenProduct: (product) {
-            Get.snackbar(
-              'Chi tiết sản phẩm',
-              'Màn hình xem và chỉnh sửa sản phẩm sẽ được bổ sung tiếp.',
-              snackPosition: SnackPosition.BOTTOM,
-            );
-          },
+          onOpenProduct: _openEditProduct,
         );
       },
     ),
-    const Center(child: Text('Quản lý đơn hàng')),
-    const Center(child: Text('Tin nhắn')),
+    FutureBuilder<String>(
+      future: _shopIdFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        if (snapshot.hasError || !snapshot.hasData) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                snapshot.error?.toString() ?? 'Không thể tải thông tin cửa hàng.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        return SellerOrdersScreen(shopId: snapshot.data!);
+      },
+    ),
+    const SellerChatInboxScreen(),
     SellerShopProfileScreen(),
   ];
 }

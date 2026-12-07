@@ -11,7 +11,7 @@ class TColors {
   static const Color accent = Color(0xFF001BFF);
 
   // Seller primary color
-  static const Color primarySeller = Color(0xFFEE4D2D);
+  static const Color primarySeller = Color(0xFF002991);
   static const Color primaryBackgroundSeller = Color(0xFFFFFFFF);
   static const Color secondaryBackgroundSeller = Color(0xFFF7F8FA);
   static const Color borderColor = Color(0xFFF7F8FA);

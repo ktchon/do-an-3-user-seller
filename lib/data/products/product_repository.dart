@@ -2,7 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
-import 'package:shop_app/features/shop/models/product_model.dart';
+import 'package:shop_app/features/customer/models/product_model.dart';
 import 'package:shop_app/utils/exceptions/firebase_exceptions.dart';
 import 'package:shop_app/utils/exceptions/platform_exceptions.dart';
 
@@ -318,5 +318,29 @@ class ProductRepository extends GetxController {
     } catch (_) {
       return [];
     }
+  }
+
+  Future<ProductModel?> getProductById(String productId) async {
+    return _handleErrors(() async {
+      final id = productId.trim();
+
+      if (id.isEmpty) {
+        return null;
+      }
+
+      final snapshot = await _products.doc(id).get();
+
+      if (!snapshot.exists) {
+        return null;
+      }
+
+      final data = snapshot.data();
+
+      if (data == null || !_isVisibleToCustomer(data)) {
+        return null;
+      }
+
+      return ProductModel.fromSnapshot(snapshot);
+    });
   }
 }

@@ -17,7 +17,7 @@ class SellerProductRepository {
   // SHOP OWNERSHIP
   // ---------------------------------------------------------------------------
 
-  Future<void> _verifyShopOwnership(String shopId) async {
+  Future<Map<String, dynamic>> _getOwnedActiveShop(String shopId) async {
     final user = _auth.currentUser;
 
     if (user == null) {
@@ -26,37 +26,14 @@ class SellerProductRepository {
 
     final normalizedShopId = shopId.trim();
 
-    print('[SellerProduct] UID đăng nhập: ${user.uid}');
-    print('[SellerProduct] shopId nhận được: "$shopId"');
-    print('[SellerProduct] shopId sau trim: "$normalizedShopId"');
-    print('[SellerProduct] shopId length: ${shopId.length}');
-
     if (normalizedShopId.isEmpty) {
       throw ArgumentError('ID cửa hàng không hợp lệ.');
     }
 
-    final shopRef = _firestore.collection('Shops').doc(normalizedShopId);
-
-    print('[SellerProduct] Đang đọc document: ${shopRef.path}');
-
-    final shopSnapshot = await shopRef.get();
-
-    print('[SellerProduct] Document exists: ${shopSnapshot.exists}');
-    print('[SellerProduct] Document ID: ${shopSnapshot.id}');
+    final shopSnapshot = await _firestore.collection('Shops').doc(normalizedShopId).get();
 
     if (!shopSnapshot.exists) {
-      // Đối chiếu bằng UID để phát hiện shopId được truyền sai.
-      final ownedShops = await _firestore
-          .collection('Shops')
-          .where('ownerId', isEqualTo: user.uid)
-          .get();
-
-      print(
-        '[SellerProduct] Shop IDs theo ownerId: '
-        '${ownedShops.docs.map((doc) => doc.id).toList()}',
-      );
-
-      throw StateError('Không tìm thấy cửa hàng "$normalizedShopId" trong collection Shops.');
+      throw StateError('Không tìm thấy cửa hàng.');
     }
 
     final shopData = shopSnapshot.data();
@@ -69,7 +46,11 @@ class SellerProductRepository {
       throw StateError('Cửa hàng hiện không hoạt động.');
     }
 
-    print('[SellerProduct] Xác minh cửa hàng thành công.');
+    return shopData;
+  }
+
+  Future<void> _verifyShopOwnership(String shopId) async {
+    await _getOwnedActiveShop(shopId);
   }
 
   // ---------------------------------------------------------------------------
@@ -226,6 +207,13 @@ class SellerProductRepository {
         throw ArgumentError('Tổ hợp bị trùng: $combinationKey.');
       }
 
+      if (variation.image.trim().isEmpty) {
+        throw ArgumentError(
+          'Tổ hợp ${variation.attributeValues.values.join(' / ')} '
+          'phải có ảnh riêng.',
+        );
+      }
+
       // Kiểm tra giá và giá khuyến mãi.
       _validatePrice(
         variation.price,
@@ -253,15 +241,152 @@ class SellerProductRepository {
     }
   }
 
+  /// Lấy danh mục gốc mà Shop đã đăng ký.
+  ///
+  /// categoryIds là nguồn dữ liệu chính để xác định danh mục được phép.
+  /// categories là dữ liệu snapshot đi kèm trong document Shop.
+  Future<List<Map<String, String>>> fetchRegisteredCategories(String shopId) async {
+    final shopData = await _getOwnedActiveShop(shopId);
+
+    final rawCategoryIds = shopData['categoryIds'];
+
+    if (rawCategoryIds is! Iterable || rawCategoryIds.isEmpty) {
+      throw StateError(
+        'Cửa hàng chưa đăng ký danh mục kinh doanh. '
+        'Vui lòng kiểm tra hồ sơ bán hàng.',
+      );
+    }
+
+    final categoryIds = rawCategoryIds
+        .where((id) => id != null)
+        .map((id) => id.toString().trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+
+    if (categoryIds.isEmpty) {
+      throw StateError('Danh sách danh mục đăng ký không hợp lệ.');
+    }
+
+    final categories = <Map<String, String>>[];
+
+    for (final categoryId in categoryIds) {
+      final categorySnapshot = await _firestore.collection('Categories').doc(categoryId).get();
+
+      if (!categorySnapshot.exists) {
+        continue;
+      }
+
+      final categoryData = categorySnapshot.data();
+
+      if (categoryData == null) {
+        continue;
+      }
+
+      final parentId = (categoryData['ParentId'] ?? categoryData['parentId'] ?? '')
+          .toString()
+          .trim();
+
+      // Chỉ lấy danh mục gốc.
+      if (parentId.isNotEmpty) {
+        continue;
+      }
+
+      final categoryName = (categoryData['Name'] ?? categoryData['name'] ?? '').toString().trim();
+
+      if (categoryName.isEmpty) {
+        continue;
+      }
+
+      categories.add({'categoryId': categorySnapshot.id, 'categoryName': categoryName});
+    }
+
+    categories.sort((a, b) => a['categoryName']!.compareTo(b['categoryName']!));
+
+    if (categories.isEmpty) {
+      throw StateError(
+        'Không tìm thấy danh mục gốc hợp lệ trong danh sách '
+        'danh mục cửa hàng đã đăng ký.',
+      );
+    }
+
+    return categories;
+  }
+
+  /// Kiểm tra danh mục có thuộc Shop và vẫn là danh mục gốc hay không.
+  Future<void> _verifyRegisteredCategory({
+    required Map<String, dynamic> shopData,
+    required String categoryId,
+  }) async {
+    final normalizedCategoryId = categoryId.trim();
+
+    if (normalizedCategoryId.isEmpty) {
+      throw ArgumentError('Vui lòng chọn danh mục sản phẩm.');
+    }
+
+    final rawCategoryIds = shopData['categoryIds'];
+
+    if (rawCategoryIds is! Iterable) {
+      throw StateError('Cửa hàng chưa đăng ký danh mục kinh doanh.');
+    }
+
+    final registeredCategoryIds = rawCategoryIds
+        .where((id) => id != null)
+        .map((id) => id.toString().trim())
+        .toSet();
+
+    if (!registeredCategoryIds.contains(normalizedCategoryId)) {
+      throw ArgumentError(
+        'Danh mục sản phẩm không thuộc danh sách danh mục '
+        'đã đăng ký của cửa hàng.',
+      );
+    }
+
+    final categorySnapshot = await _firestore
+        .collection('Categories')
+        .doc(normalizedCategoryId)
+        .get();
+
+    if (!categorySnapshot.exists) {
+      throw ArgumentError('Danh mục sản phẩm không còn tồn tại.');
+    }
+
+    final categoryData = categorySnapshot.data();
+
+    if (categoryData == null) {
+      throw ArgumentError('Không thể đọc thông tin danh mục sản phẩm.');
+    }
+
+    final parentId = (categoryData['ParentId'] ?? categoryData['parentId'] ?? '').toString().trim();
+
+    if (parentId.isNotEmpty) {
+      throw ArgumentError('Chỉ được chọn danh mục gốc đã đăng ký của cửa hàng.');
+    }
+  }
+
+  /// API để Form kiểm tra danh mục trước khi upload ảnh.
+  Future<void> validateRegisteredCategory({
+    required String shopId,
+    required String categoryId,
+  }) async {
+    final shopData = await _getOwnedActiveShop(shopId);
+
+    await _verifyRegisteredCategory(shopData: shopData, categoryId: categoryId);
+  }
+
   Future<String> createProduct(SellerProductModel product) async {
-    await _verifyShopOwnership(product.shopId);
+    // Xác minh Shop một lần.
+    final shopData = await _getOwnedActiveShop(product.shopId);
+
+    // Xác minh danh mục được đăng ký và vẫn là danh mục gốc.
+    await _verifyRegisteredCategory(shopData: shopData, categoryId: product.categoryId);
+
     _validateProduct(product);
 
-    // Dùng chính ID đã được form tạo để upload ảnh.
     final productRef = _products.doc(product.id);
 
-    // Tránh vô tình ghi đè sản phẩm nếu ID đã tồn tại.
     final existingProduct = await productRef.get();
+
     if (existingProduct.exists) {
       throw StateError('ID sản phẩm đã tồn tại. Vui lòng thử lại.');
     }
@@ -297,8 +422,6 @@ class SellerProductRepository {
 
     final data = <String, dynamic>{
       ...normalizedProduct.toMap(),
-
-      // Metadata dành riêng cho Seller/Admin.
       'shopId': product.shopId,
       'approvalStatus': 'PENDING',
       'isActive': true,
@@ -322,7 +445,7 @@ class SellerProductRepository {
     required String shopId,
     required Map<String, dynamic> data,
   }) async {
-    await _verifyShopOwnership(shopId);
+    final shopData = await _getOwnedActiveShop(shopId);
 
     const allowedFields = <String>{
       'title',
@@ -378,6 +501,14 @@ class SellerProductRepository {
     if (productData == null || productData['shopId'] != shopId) {
       throw StateError('Sản phẩm không thuộc cửa hàng của bạn.');
     }
+    final requestedCategoryId = data['categoryId'] ?? data['CategoryId'];
+
+    if (requestedCategoryId != null) {
+      await _verifyRegisteredCategory(
+        shopData: shopData,
+        categoryId: requestedCategoryId.toString(),
+      );
+    }
 
     const fieldMap = <String, String>{
       'title': 'Title',
@@ -407,6 +538,7 @@ class SellerProductRepository {
         normalizedData[targetKey] = value;
       }
     });
+
     final mergedData = <String, dynamic>{...productData, ...normalizedData};
     _validateProduct(SellerProductModel.fromMap(mergedData, id: productId));
     await productRef.update({...normalizedData, 'updatedAt': FieldValue.serverTimestamp()});

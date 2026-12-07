@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shop_app/common/widgets/custom_shapes/containers/circular_image.dart';
 import 'package:shop_app/common/widgets/text/brand_title_text_with_verified_icon.dart';
 import 'package:shop_app/common/widgets/text/product_title_text.dart';
-import 'package:shop_app/features/shop/models/cart_item_model.dart';
+import 'package:shop_app/features/customer/models/cart_item_model.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 
 class CartItem extends StatelessWidget {

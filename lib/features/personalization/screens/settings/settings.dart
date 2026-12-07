@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
@@ -7,14 +8,17 @@ import 'package:shop_app/common/widgets/list_titles/settings_menu_tile.dart';
 import 'package:shop_app/common/widgets/list_titles/user_profile_tile.dart';
 import 'package:shop_app/common/widgets/text/section_heading.dart';
 import 'package:shop_app/data/repositories/authentication/authentication_repository.dart';
+import 'package:shop_app/features/customer/screens/shop_follow/customer_following_screen.dart';
+import 'package:shop_app/data/follow/repositories/shop_follow_repository.dart';
 import 'package:shop_app/features/personalization/screens/address/address.dart';
 import 'package:shop_app/features/personalization/screens/settings/test_upload/test_upload.dart';
 import 'package:shop_app/features/seller/controllers/seller_registration_controller.dart';
 import 'package:shop_app/features/seller/navigation_menu_seller.dart';
 import 'package:shop_app/features/seller/screens/registration/seller_registration_screen.dart';
-import 'package:shop_app/features/shop/screens/cart/cart.dart';
-import 'package:shop_app/features/shop/screens/order/order.dart';
-import 'package:shop_app/features/shop/screens/product_reviews/full_user_review_screen.dart';
+import 'package:shop_app/features/shipper/screens/shipper_orders_screen.dart';
+import 'package:shop_app/features/customer/screens/cart/cart.dart';
+import 'package:shop_app/features/customer/screens/order/order.dart';
+import 'package:shop_app/features/customer/screens/product_reviews/full_user_review_screen.dart';
 import 'package:shop_app/utils/constants/colors.dart';
 
 class SettingScreen extends StatelessWidget {
@@ -98,6 +102,7 @@ class SettingScreen extends StatelessWidget {
                 ),
                 // list title
                 UserProfileTile(),
+                CustomerFollowingButton(),
                 SizedBox(height: 32),
               ],
             ),
@@ -160,6 +165,15 @@ class SettingScreen extends StatelessWidget {
                 onTap: () {},
               ),
 
+              SettingMenuTile(
+                title: 'Quản lý giao hàng',
+                subTitle: 'Để cập nhật đơn hàng giả định với nền tảng giao hàng thứ 3',
+                icon: Icons.local_shipping_outlined,
+                onTap: () {
+                  Get.to(() => const ShipperOrdersScreen());
+                },
+              ),
+
               // App settings
               Padding(
                 padding: EdgeInsets.all(20),
@@ -206,6 +220,89 @@ class SettingScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class CustomerFollowingButton extends StatefulWidget {
+  const CustomerFollowingButton({super.key});
+
+  @override
+  State<CustomerFollowingButton> createState() => _CustomerFollowingButtonState();
+}
+
+class _CustomerFollowingButtonState extends State<CustomerFollowingButton> {
+  late final String _customerId;
+  late final ShopFollowRepository _repository;
+  late final Stream<int> _followingCountStream;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _customerId = FirebaseAuth.instance.currentUser?.uid ?? '';
+    _repository = ShopFollowRepository();
+
+    _followingCountStream = _customerId.isEmpty
+        ? Stream<int>.value(0)
+        : _repository.watchFollowingCount(_customerId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_customerId.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return StreamBuilder<int>(
+      stream: _followingCountStream,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          debugPrint('FOLLOW COUNT ERROR: ${snapshot.error}');
+
+          return const SizedBox.shrink();
+        }
+
+        if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+          return const Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: EdgeInsets.only(left: 24, right: 24, top: 8),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
+
+        final count = snapshot.data ?? 0;
+
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 12, right: 24, top: 8),
+            child: TextButton.icon(
+              onPressed: () {
+                Get.to(() => const CustomerFollowingScreen());
+              },
+              label: Text(
+                '$count Đang theo dõi',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

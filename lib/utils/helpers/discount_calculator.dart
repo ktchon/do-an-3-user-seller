@@ -1,4 +1,4 @@
-import 'package:shop_app/features/shop/models/coupon/coupon_model.dart';
+import 'package:shop_app/features/customer/models/coupon/coupon_model.dart';
 
 class DiscountCalculator {
   static double calculateDiscount({required double subtotal, required CouponModel coupon}) {

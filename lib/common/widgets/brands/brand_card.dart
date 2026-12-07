@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shop_app/common/widgets/custom_shapes/containers/circular_image.dart';
 import 'package:shop_app/common/widgets/custom_shapes/containers/rounded_container.dart';
 import 'package:shop_app/common/widgets/text/brand_title_text_with_verified_icon.dart';
-import 'package:shop_app/features/shop/models/brand_model.dart';
+import 'package:shop_app/features/customer/models/brand_model.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 
 class BrandCard extends StatelessWidget {
@@ -38,15 +38,15 @@ class BrandCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  BrandTitleWithVerifiedIcon(title: brand.name),
+                  BrandTitleWithVerifiedIcon(isCard: true, title: brand.name),
                   Text(
                     "${brand.productsCount ?? 0} Sản phẩm",
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelMedium,
-                  ), 
+                  ),
                 ],
               ),
-            ), 
+            ),
           ],
         ),
       ),

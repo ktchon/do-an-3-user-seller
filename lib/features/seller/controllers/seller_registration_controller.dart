@@ -19,8 +19,13 @@ class SellerRegistrationController extends GetxController {
 
   final isLoading = true.obs;
   final isSubmitting = false.obs;
+  final isLoadingCategories = false.obs;
+
   final application = Rxn<SellerApplicationModel>();
   final errorMessage = ''.obs;
+
+  final categoryOptions = <SellerCategoryOption>[].obs;
+  final selectedCategoryIds = <String>{}.obs;
 
   @override
   void onInit() {
@@ -36,7 +41,7 @@ class SellerRegistrationController extends GetxController {
       contactPhoneController.text = user.phoneNumber;
       contactEmailController.text = user.email;
     } catch (_) {
-      // Dữ liệu có thể được tải sau; người dùng vẫn nhập được.
+      // Người dùng vẫn có thể nhập thủ công.
     }
   }
 
@@ -45,6 +50,11 @@ class SellerRegistrationController extends GetxController {
     errorMessage.value = '';
 
     try {
+      isLoadingCategories.value = true;
+
+      final categories = await _repository.fetchParentCategories();
+      categoryOptions.assignAll(categories);
+
       final result = await _repository.fetchMyApplication();
       application.value = result;
 
@@ -53,17 +63,45 @@ class SellerRegistrationController extends GetxController {
         descriptionController.text = result.description;
         contactPhoneController.text = result.contactPhone;
         contactEmailController.text = result.contactEmail;
+
+        selectedCategoryIds.assignAll(
+          result.categoryIds.where((id) => categoryOptions.any((category) => category.id == id)),
+        );
+      } else {
+        selectedCategoryIds.clear();
+      }
+
+      if (categoryOptions.isEmpty) {
+        errorMessage.value = 'Hiện chưa có danh mục cửa hàng. Vui lòng thử lại sau.';
       }
     } catch (e) {
       errorMessage.value = e.toString();
     } finally {
+      isLoadingCategories.value = false;
       isLoading.value = false;
+    }
+  }
+
+  void toggleCategory(String categoryId, bool selected) {
+    if (selected) {
+      selectedCategoryIds.add(categoryId);
+    } else {
+      selectedCategoryIds.remove(categoryId);
     }
   }
 
   Future<void> submitApplication() async {
     if (isSubmitting.value) return;
     if (!(formKey.currentState?.validate() ?? false)) return;
+
+    if (selectedCategoryIds.isEmpty) {
+      Get.snackbar(
+        'Thiếu danh mục',
+        'Vui lòng chọn ít nhất một danh mục cửa hàng.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return;
+    }
 
     isSubmitting.value = true;
 
@@ -73,6 +111,7 @@ class SellerRegistrationController extends GetxController {
         description: descriptionController.text,
         contactPhone: contactPhoneController.text,
         contactEmail: contactEmailController.text,
+        categoryIds: selectedCategoryIds.toList(),
       );
 
       await loadApplication();
@@ -101,6 +140,7 @@ class SellerRegistrationController extends GetxController {
 
   String _friendlyError(Object error) {
     if (error is StateError) return error.message.toString();
+    if (error is ArgumentError) return error.message.toString();
     return 'Đã xảy ra lỗi. Vui lòng thử lại.';
   }
 

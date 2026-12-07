@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:shop_app/features/seller/widgets/seller_scaffold.dart';
+import 'package:shop_app/utils/constants/colors.dart';
 
 import '../../controllers/seller_products_controller.dart';
 import '../../models/seller_product_model.dart';
@@ -45,8 +47,10 @@ class _SellerProductsScreenState extends State<SellerProductsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Quản lý sản phẩm')),
+    return SellerScaffold(
+      title: 'Quản lý sản phẩm',
+      appBarBackgroundColor: TColors.primarySeller,
+      appBarForegroundColor: Colors.white,
       body: Column(
         children: [
           _buildSummary(),
@@ -56,6 +60,7 @@ class _SellerProductsScreenState extends State<SellerProductsScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: TColors.primaryBackgroundSeller,
         onPressed: widget.onAddProduct,
         icon: const Icon(Icons.add),
         label: const Text('Thêm sản phẩm'),
@@ -112,7 +117,7 @@ class _SellerProductsScreenState extends State<SellerProductsScreen> {
           hintText: 'Tìm theo tên hoặc SKU...',
           prefixIcon: const Icon(Icons.search),
           filled: true,
-          fillColor: Theme.of(context).colorScheme.surface,
+          fillColor: TColors.primaryBackgroundSeller,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide(color: Theme.of(context).dividerColor),
@@ -152,8 +157,14 @@ class _SellerProductsScreenState extends State<SellerProductsScreen> {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: ChoiceChip(
+        backgroundColor: TColors.primaryBackgroundSeller,
+
         label: Text(label),
         selected: selected,
+        labelStyle: TextStyle(
+          color: selected ? Colors.white : Colors.black87,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+        ),
         onSelected: (_) => controller.setFilter(filter),
       ),
     );

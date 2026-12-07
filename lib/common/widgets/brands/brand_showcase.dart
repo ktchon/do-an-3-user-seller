@@ -4,8 +4,8 @@ import 'package:get/get.dart';
 import 'package:shop_app/common/widgets/brands/brand_card.dart';
 import 'package:shop_app/common/widgets/custom_shapes/containers/rounded_container.dart';
 import 'package:shop_app/common/widgets/shimmer/shimmer.dart';
-import 'package:shop_app/features/shop/models/brand_model.dart';
-import 'package:shop_app/features/shop/screens/brands/product_brand.dart';
+import 'package:shop_app/features/customer/models/brand_model.dart';
+import 'package:shop_app/features/customer/screens/brands/product_brand.dart';
 import 'package:shop_app/utils/helpers/emulator_helper.dart';
 import 'package:shop_app/utils/helpers/helper_functions.dart';
 
