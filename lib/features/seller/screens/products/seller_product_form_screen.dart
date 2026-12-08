@@ -1086,15 +1086,6 @@ class _SellerProductFormScreenState extends State<SellerProductFormScreen> {
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                     ),
-                    if (!widget.isEditing) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        'Sản phẩm mới sẽ chờ Admin phê duyệt. '
-                        'Seller không thể tự phê duyệt sản phẩm của mình.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                      ),
-                    ],
                   ],
                 ),
               ),

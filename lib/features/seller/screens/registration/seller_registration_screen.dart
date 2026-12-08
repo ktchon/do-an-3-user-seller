@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:shop_app/features/seller/controllers/seller_registration_controller.dart';
 import 'package:shop_app/features/seller/navigation_menu_seller.dart';
+import 'package:shop_app/utils/constants/colors.dart';
 
 class SellerRegistrationScreen extends StatelessWidget {
   const SellerRegistrationScreen({super.key});
@@ -14,7 +15,15 @@ class SellerRegistrationScreen extends StatelessWidget {
         : Get.put(SellerRegistrationController());
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Đăng ký bán hàng')),
+      appBar: AppBar(
+        backgroundColor: TColors.primarySeller,
+        foregroundColor: Colors.white, // ← Quan trọng: chữ & icon trắng
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: const Text(
+          'Đăng ký bán hàng',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+        ),
+      ),
       body: RefreshIndicator(
         onRefresh: () => controller.loadApplication(),
         child: Obx(() {

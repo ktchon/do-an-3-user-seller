@@ -242,7 +242,14 @@ class _SellerReviewDetailScreenState extends State<SellerReviewDetailScreen> {
     final review = widget.item.review;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Chi tiết đánh giá')),
+      appBar: AppBar(
+        backgroundColor: TColors.primarySeller,
+        iconTheme: IconThemeData(color: Colors.white),
+        title: const Text(
+          'Chi tiết đánh giá',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+        ),
+      ),
       body: Obx(() {
         final item = _latestItem;
         final currentReview = item.review;

@@ -100,6 +100,22 @@ class SellerShopProfileScreen extends StatelessWidget {
             backgroundColor: const Color(0xFFF0FDF4),
             onTap: () => Get.to(() => SellerWithdrawalScreen()),
           ),
+          SizedBox(height: 52),
+
+          OutlinedButton(
+            onPressed: () {
+              // Xử lý hành động dừng hoạt động cửa hàng tại đây
+            },
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.red.shade700, // Màu chữ đỏ cảnh báo
+              side: BorderSide(color: Colors.red.shade700, width: 1.5), // Viền đỏ
+              overlayColor: Colors.red.withValues(alpha: 0.1), // Hiệu ứng chạm nhẹ màu đỏ
+            ),
+            child: const Text(
+              'Dừng hoạt động cửa hàng',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
         ],
       ),
     );

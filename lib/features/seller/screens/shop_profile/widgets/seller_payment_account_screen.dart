@@ -175,7 +175,7 @@ class SellerPaymentAccountScreen extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF172554), Color(0xFF2563EB)],
+          colors: [Color(0xFF064E3B), Color(0xFF16A34A)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
